@@ -18,5 +18,6 @@
 
 pub mod build;
 pub mod compiler;
+pub mod dependency;
 pub mod project;
 pub mod run;

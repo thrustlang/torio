@@ -18,6 +18,7 @@
 
 use clap::{Args, Parser, Subcommand};
 
+use crate::config::{BuildProfile, ProjectType};
 use crate::variant::CompilerVariant;
 
 #[derive(Debug, Parser)]
@@ -26,7 +27,7 @@ use crate::variant::CompilerVariant;
     version,
     about = "Thrust Programming Language toolchain and project manager",
     long_about = "Torio creates Thrust projects, manages versioned compiler toolchains, builds executables and libraries, and runs compiled programs.",
-    after_help = "Examples:\n  torio new hello\n  torio build --release\n  torio run -- argument\n  torio thrustc --version\n  torio toolchain install"
+    after_help = "Examples:\n  torio new hello\n  torio add https://github.com/example-org/examplelib\n  torio update examplelib\n  torio build --release\n  torio run -- argument\n  torio thrustc --version\n  torio toolchain install"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -37,6 +38,18 @@ struct Cli {
 enum Command {
     /// Create a new executable or library project.
     New(NewArguments),
+
+    /// Clone a library from a Git repository into thirdparty/.
+    Add(AddArguments),
+
+    /// Refresh installed third-party libraries.
+    Update(UpdateArguments),
+
+    /// Replace an installed library with an older version.
+    Downgrade(DowngradeArguments),
+
+    /// Remove an installed third-party library.
+    Remove(RemoveArguments),
 
     /// Compile the current project into dist/dev or dist/release.
     Build(BuildArguments),
@@ -70,9 +83,67 @@ struct NewArguments {
     #[arg(long, conflicts_with = "library")]
     executable: bool,
 
-    /// Create a dynamic library project under lib/.
+    /// Create a library project under lib/. The entry file is named after the project.
     #[arg(long = "lib")]
     library: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Examples:\n  torio add https://github.com/example-org/examplelib\n  torio add https://github.com/example-org/examplelib --branch main\n  torio add https://github.com/example-org/examplelib --version 1.2.2"
+)]
+struct AddArguments {
+    /// Clone URL of the library repository.
+    #[arg(value_name = "URL")]
+    url: String,
+
+    /// Branch to clone. Defaults to master or main.
+    #[arg(long, value_name = "BRANCH")]
+    branch: Option<String>,
+
+    /// Version that the branch torio.yml must declare.
+    #[arg(long, value_name = "VERSION")]
+    version: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Examples:\n  torio update\n  torio update examplelib\n  torio update examplelib --branch main"
+)]
+struct UpdateArguments {
+    /// Dependency name or directory. Updates every dependency when omitted.
+    #[arg(value_name = "NAME")]
+    name: Option<String>,
+
+    /// Branch to track instead of the recorded one.
+    #[arg(long, value_name = "BRANCH")]
+    branch: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Examples:\n  torio downgrade examplelib --version 1.1.0\n  torio downgrade examplelib --version 1.1.0 --branch v1.1.0"
+)]
+struct DowngradeArguments {
+    /// Dependency name or directory.
+    #[arg(value_name = "NAME")]
+    name: String,
+
+    /// Older version to install.
+    #[arg(long, value_name = "VERSION")]
+    version: String,
+
+    /// Branch that publishes the version. Defaults to vVERSION or VERSION.
+    #[arg(long, value_name = "BRANCH")]
+    branch: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "Example:\n  torio remove examplelib")]
+struct RemoveArguments {
+    /// Dependency name or directory.
+    #[arg(value_name = "NAME")]
+    name: String,
 }
 
 #[derive(Debug, Args)]
@@ -94,18 +165,21 @@ struct BuildArguments {
 }
 
 impl BuildArguments {
+    #[inline]
     fn get_compiler(&self) -> Option<CompilerVariant> {
         self.compiler
     }
 }
 
 impl BuildArguments {
-    fn get_compiler_mut(&mut self) -> &mut Option<CompilerVariant> {
+    #[inline]
+    fn get_mut_compiler(&mut self) -> &mut Option<CompilerVariant> {
         &mut self.compiler
     }
 }
 
 impl BuildArguments {
+    #[inline]
     fn set_compiler(&mut self, compiler: Option<CompilerVariant>) {
         self.compiler = compiler;
     }
@@ -134,18 +208,21 @@ struct RunArguments {
 }
 
 impl RunArguments {
+    #[inline]
     fn get_compiler(&self) -> Option<CompilerVariant> {
         self.compiler
     }
 }
 
 impl RunArguments {
-    fn get_compiler_mut(&mut self) -> &mut Option<CompilerVariant> {
+    #[inline]
+    fn get_mut_compiler(&mut self) -> &mut Option<CompilerVariant> {
         &mut self.compiler
     }
 }
 
 impl RunArguments {
+    #[inline]
     fn set_compiler(&mut self, compiler: Option<CompilerVariant>) {
         self.compiler = compiler;
     }
@@ -223,41 +300,70 @@ pub fn execute() -> Result<i32, String> {
 
     match cli.command {
         Command::New(arguments) => {
-            let project_type: crate::config::ProjectType = if arguments.library {
-                crate::config::ProjectType::Library
+            let project_type: ProjectType = if arguments.library {
+                ProjectType::Library
             } else {
-                crate::config::ProjectType::Executable
+                ProjectType::Executable
             };
 
             crate::commands::project::create(&arguments.name, project_type)?;
+
+            Ok(0)
+        }
+        Command::Add(arguments) => {
+            crate::commands::dependency::add(
+                &arguments.url,
+                arguments.branch.as_deref(),
+                arguments.version.as_deref(),
+            )?;
+
+            Ok(0)
+        }
+        Command::Update(arguments) => {
+            crate::commands::dependency::update(
+                arguments.name.as_deref(),
+                arguments.branch.as_deref(),
+            )?;
+
+            Ok(0)
+        }
+        Command::Downgrade(arguments) => {
+            crate::commands::dependency::downgrade(
+                &arguments.name,
+                &arguments.version,
+                arguments.branch.as_deref(),
+            )?;
+
+            Ok(0)
+        }
+        Command::Remove(arguments) => {
+            crate::commands::dependency::remove(&arguments.name)?;
+
             Ok(0)
         }
         Command::Build(arguments) => {
-            let profile: crate::config::BuildProfile = if arguments.release {
-                crate::config::BuildProfile::Release
+            let profile: BuildProfile = if arguments.release {
+                BuildProfile::Release
             } else {
-                crate::config::BuildProfile::Dev
+                BuildProfile::Dev
             };
 
             let compiler: Option<CompilerVariant> = arguments.get_compiler();
 
             crate::commands::build::execute(profile, arguments.cc_args, compiler)?;
+
             Ok(0)
         }
         Command::Run(arguments) => {
-            let profile: crate::config::BuildProfile = if arguments.release {
-                crate::config::BuildProfile::Release
+            let profile: BuildProfile = if arguments.release {
+                BuildProfile::Release
             } else {
-                crate::config::BuildProfile::Dev
+                BuildProfile::Dev
             };
+
             let compiler: Option<CompilerVariant> = arguments.get_compiler();
 
-            crate::commands::run::execute(
-                profile,
-                arguments.cc_args,
-                compiler,
-                arguments.arguments,
-            )
+            crate::commands::run::execute(profile, arguments.cc_args, compiler, arguments.arguments)
         }
         Command::Thrustc(arguments) => {
             crate::commands::compiler::execute(arguments.arguments, None)
@@ -268,32 +374,42 @@ pub fn execute() -> Result<i32, String> {
         Command::Toolchain(arguments) => match arguments.command {
             ToolchainCommand::Install { version } => {
                 crate::toolchain::install(version.as_deref())?;
+
                 Ok(0)
             }
             ToolchainCommand::Update => {
                 crate::toolchain::update()?;
+
                 Ok(0)
             }
             ToolchainCommand::List => {
                 crate::toolchain::list()?;
+
                 Ok(0)
             }
             ToolchainCommand::Use { version } => {
                 crate::toolchain::use_version(&version)?;
+
                 Ok(0)
             }
             ToolchainCommand::Remove { version } => {
                 crate::toolchain::remove(&version)?;
+
                 Ok(0)
             }
+
             ToolchainCommand::Compiler { variant } => {
                 match variant {
                     Some(variant) => {
                         crate::toolchain::set_compiler_variant(variant)?;
+
                         println!("Using the {variant} compiler variant.");
                     }
                     None => {
-                        println!("Compiler variant: {}", crate::toolchain::compiler_variant()?);
+                        println!(
+                            "Compiler variant: {}",
+                            crate::toolchain::compiler_variant()?
+                        );
                     }
                 }
 

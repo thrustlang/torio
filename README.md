@@ -16,6 +16,10 @@ torio toolchain use <version>
 torio toolchain remove <version>
 torio toolchain compiler [release|stripped]
 torio new <name> [--executable|--lib]
+torio add <url> [--branch <branch>] [--version <version>]
+torio update [name] [--branch <branch>]
+torio downgrade <name> --version <version> [--branch <branch>]
+torio remove <name>
 torio build [--release] [--compiler <variant>] [--cc-arg <argument>]
 torio run [--release] [--compiler <variant>] [--cc-arg <argument>] [-- <program arguments>]
 torio thrustc-stripped [arguments]

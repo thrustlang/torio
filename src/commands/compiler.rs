@@ -25,10 +25,12 @@ pub fn execute(
     let version: semver::Version = crate::toolchain::active_version()?.ok_or_else(|| {
         "No active toolchain was found. Run 'torio toolchain install'.".to_string()
     })?;
+
     let compiler_variant: CompilerVariant =
         requested_variant.unwrap_or(crate::toolchain::compiler_variant()?);
-    let compiler: std::path::PathBuf =
-        crate::toolchain::compiler_path(&version, compiler_variant)?;
+
+    let compiler: std::path::PathBuf = crate::toolchain::compiler_path(&version, compiler_variant)?;
+
     let status: std::process::ExitStatus = std::process::Command::new(&compiler)
         .args(arguments)
         .status()

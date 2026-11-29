@@ -32,6 +32,7 @@ pub fn create(name: &str, project_type: config::ProjectType) -> Result<(), Strin
 
     let current_directory: std::path::PathBuf = std::env::current_dir()
         .map_err(|error| format!("Cannot determine the current directory: {error}."))?;
+
     let project_directory: std::path::PathBuf = current_directory.join(name);
 
     if project_directory.exists() {
@@ -50,18 +51,18 @@ pub fn create(name: &str, project_type: config::ProjectType) -> Result<(), Strin
         config::ProjectType::Executable => "src",
         config::ProjectType::Library => "lib",
     };
-    let source_file_name: &str = match project_type {
-        config::ProjectType::Executable => "main.thrust",
-        config::ProjectType::Library => "lib.thrust",
-    };
+
+    let source_file_name: String = project_type.source_file_name(name);
+
     let source: &str = match project_type {
         config::ProjectType::Executable => {
             "import std::io;\n\nfn main() s32 @public {\n    io::print(\"Hello, World!\\n\");\n    return 0;\n}\n"
         }
         config::ProjectType::Library => "fn doSomething() s32 @public {\n    return 0;\n}\n",
     };
+
     let sources_directory: std::path::PathBuf = project_directory.join(sources_name);
-    let source_path: std::path::PathBuf = sources_directory.join(source_file_name);
+    let source_path: std::path::PathBuf = sources_directory.join(&source_file_name);
     let manifest_path: std::path::PathBuf = project_directory.join("torio.yml");
     let manifest: String = config::template(name, &version, project_type);
 

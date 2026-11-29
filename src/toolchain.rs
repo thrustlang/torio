@@ -22,6 +22,8 @@ use isahc::{config::RedirectPolicy, prelude::*};
 use serde::{Deserialize, Serialize};
 use std::io::{IsTerminal, Write};
 
+use crate::variant::CompilerVariant;
+
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
     tag_name: String,
@@ -40,11 +42,11 @@ struct GithubAsset {
 struct Settings {
     active: Option<String>,
     #[serde(default, rename = "compiler-variant")]
-    compiler_variant: crate::variant::CompilerVariant,
+    compiler_variant: CompilerVariant,
 }
 
 impl Settings {
-    fn new(active: Option<String>, compiler_variant: crate::variant::CompilerVariant) -> Self {
+    fn new(active: Option<String>, compiler_variant: CompilerVariant) -> Self {
         Self {
             active,
             compiler_variant,
@@ -59,7 +61,7 @@ impl Settings {
     }
 
     #[inline]
-    fn get_compiler_variant(&self) -> crate::variant::CompilerVariant {
+    fn get_compiler_variant(&self) -> CompilerVariant {
         self.compiler_variant
     }
 }
@@ -71,7 +73,7 @@ impl Settings {
     }
 
     #[inline]
-    fn set_compiler_variant(&mut self, compiler_variant: crate::variant::CompilerVariant) {
+    fn set_compiler_variant(&mut self, compiler_variant: CompilerVariant) {
         self.compiler_variant = compiler_variant;
     }
 }
@@ -140,7 +142,7 @@ pub fn install(requested_version: Option<&str>) -> Result<semver::Version, Strin
 
     if existing_complete {
         self::activate(&version)?;
-        self::install_editors(&lsp_destination);
+        crate::editor::install_editors(&lsp_destination);
         self::register_current_torio()?;
         self::diagnose_c_compiler();
         println!("Toolchain v{version} is already installed and is now active.");
@@ -262,7 +264,7 @@ pub fn install(requested_version: Option<&str>) -> Result<semver::Version, Strin
     let _ = std::fs::remove_dir_all(&staging);
 
     self::activate(&version)?;
-    self::install_editors(&lsp_destination);
+    crate::editor::install_editors(&lsp_destination);
     self::register_current_torio()?;
     self::diagnose_c_compiler();
 
@@ -380,7 +382,7 @@ pub fn use_version(version: &str) -> Result<(), String> {
     }
 
     self::activate(&version)?;
-    self::install_editors(&lsp);
+    crate::editor::install_editors(&lsp);
 
     println!("Using Thrust toolchain v{version}.");
 
@@ -426,7 +428,7 @@ pub fn list() -> Result<(), String> {
     let root: std::path::PathBuf = self::root()?;
     let compiler_root: std::path::PathBuf = root.join("compiler");
     let active: Option<semver::Version> = self::active_version()?;
-    let compiler_variant: crate::variant::CompilerVariant = self::compiler_variant()?;
+    let compiler_variant: CompilerVariant = self::compiler_variant()?;
     let mut versions: Vec<semver::Version> = Vec::new();
 
     if compiler_root.is_dir() {
@@ -504,7 +506,7 @@ pub fn dispatch_shim(name: &str) -> Result<i32, String> {
 
 pub fn compiler_path(
     version: &semver::Version,
-    variant: crate::variant::CompilerVariant,
+    variant: CompilerVariant,
 ) -> Result<std::path::PathBuf, String> {
     let root: std::path::PathBuf = self::root()?;
     let suffix: &str = if cfg!(windows) { ".exe" } else { "" };
@@ -881,56 +883,6 @@ fn activate_torio(target: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-fn install_editors(lsp_directory: &std::path::Path) {
-    let vsix: Option<std::path::PathBuf> =
-        std::fs::read_dir(lsp_directory).ok().and_then(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .find(|path| {
-                    path.file_name().is_some_and(|name| {
-                        name.to_string_lossy().starts_with("thrustlang-vscode-")
-                    }) && path
-                        .extension()
-                        .is_some_and(|extension| extension == "vsix")
-                })
-        });
-
-    let Some(vsix) = vsix else {
-        eprintln!(
-            "warning: no VS Code extension was found in '{}'.",
-            lsp_directory.display()
-        );
-        return;
-    };
-
-    let editors: [&str; 4] = ["code", "code-insiders", "codium", "vscodium"];
-
-    for editor in editors {
-        let detected: bool = std::process::Command::new(editor)
-            .arg("--version")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-
-        if !detected {
-            continue;
-        }
-
-        let installed: bool = std::process::Command::new(editor)
-            .arg("--install-extension")
-            .arg(&vsix)
-            .arg("--force")
-            .status()
-            .is_ok_and(|status| status.success());
-
-        if !installed {
-            eprintln!("warning: {editor} could not install '{}'.", vsix.display());
-        }
-    }
-}
-
 fn fetch_releases(repository: &str) -> Result<Vec<GithubRelease>, String> {
     let url: String = format!("https://api.github.com/repos/{repository}/releases?per_page=100");
     let request: isahc::Request<()> = isahc::Request::get(&url)
@@ -1041,7 +993,7 @@ fn read_settings() -> Result<Settings, String> {
     if !path.is_file() {
         return Ok(Settings::new(
             None,
-            crate::variant::CompilerVariant::default(),
+            CompilerVariant::default(),
         ));
     }
 
@@ -1107,14 +1059,14 @@ pub fn root() -> Result<std::path::PathBuf, String> {
 }
 
 #[inline]
-pub fn compiler_variant() -> Result<crate::variant::CompilerVariant, String> {
+pub fn compiler_variant() -> Result<CompilerVariant, String> {
     let settings: Settings = self::read_settings()?;
 
     Ok(settings.get_compiler_variant())
 }
 
 #[inline]
-pub fn set_compiler_variant(variant: crate::variant::CompilerVariant) -> Result<(), String> {
+pub fn set_compiler_variant(variant: CompilerVariant) -> Result<(), String> {
     let mut settings: Settings = self::read_settings()?;
 
     settings.set_compiler_variant(variant);

@@ -18,11 +18,22 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::variant::CompilerVariant;
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectType {
     Executable,
     Library,
+}
+
+impl ProjectType {
+    pub fn source_file_name(&self, project_name: &str) -> String {
+        match self {
+            ProjectType::Executable => "main.thrust".to_string(),
+            ProjectType::Library => format!("{project_name}.thrust"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +52,8 @@ pub struct Manifest {
     pub compiler: CompilerConfiguration,
     pub linker: LinkerConfiguration,
     pub profiles: ProfilesConfiguration,
+    #[serde(default)]
+    pub dependencies: Vec<DependencyConfiguration>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,13 +70,13 @@ pub struct ProjectConfiguration {
 pub struct ToolchainConfiguration {
     pub version: semver::Version,
     #[serde(default, rename = "compiler-variant")]
-    compiler_variant: Option<crate::variant::CompilerVariant>,
+    compiler_variant: Option<CompilerVariant>,
 }
 
 impl ToolchainConfiguration {
     pub fn new(
         version: semver::Version,
-        compiler_variant: Option<crate::variant::CompilerVariant>,
+        compiler_variant: Option<CompilerVariant>,
     ) -> Self {
         Self {
             version,
@@ -73,7 +86,7 @@ impl ToolchainConfiguration {
 }
 
 impl ToolchainConfiguration {
-    pub fn get_compiler_variant(&self) -> Option<crate::variant::CompilerVariant> {
+    pub fn get_compiler_variant(&self) -> Option<CompilerVariant> {
         self.compiler_variant
     }
 }
@@ -81,7 +94,7 @@ impl ToolchainConfiguration {
 impl ToolchainConfiguration {
     pub fn get_compiler_variant_mut(
         &mut self,
-    ) -> &mut Option<crate::variant::CompilerVariant> {
+    ) -> &mut Option<CompilerVariant> {
         &mut self.compiler_variant
     }
 }
@@ -89,7 +102,7 @@ impl ToolchainConfiguration {
 impl ToolchainConfiguration {
     pub fn set_compiler_variant(
         &mut self,
-        compiler_variant: Option<crate::variant::CompilerVariant>,
+        compiler_variant: Option<CompilerVariant>,
     ) {
         self.compiler_variant = compiler_variant;
     }
@@ -99,6 +112,8 @@ impl ToolchainConfiguration {
 #[serde(deny_unknown_fields)]
 pub struct SourcesConfiguration {
     pub directory: std::path::PathBuf,
+    #[serde(default)]
+    pub lib: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -157,114 +172,18 @@ pub struct ProfileConfiguration {
     pub cc_args: Vec<String>,
 }
 
-pub fn template(name: &str, version: &semver::Version, project_type: ProjectType) -> String {
-    let project_type_name: &str = match project_type {
-        ProjectType::Executable => "executable",
-        ProjectType::Library => "library",
-    };
-
-    let sources_directory: &str = match project_type {
-        ProjectType::Executable => "src",
-        ProjectType::Library => "lib",
-    };
-
-    format!(
-        r#"# Torio project manifest format.
-schema: 1
-
-project:
-  name: {name}
-  version: 0.1.0
-  type: {project_type_name} # executable | library
-
-toolchain:
-  version: {version}
-  # compiler-variant: release # release | stripped
-
-sources:
-  directory: {sources_directory}
-
-compiler:
-  warnings: false
-  general: [] # Example: ["-mode", "stable", "-abi", "system-v"]
-  target: [] # Example: ["-target", "x86_64", "-cpu", "haswell"]
-  optimization: [] # Example: ["--opt-passes", "-p{{instcombine,simplifycfg}}"]
-  code-generation: [] # Example: ["-reloc-model", "pic", "-code-model", "small"]
-  debug: [] # Example: ["-dbg", "-dbg-dwarf-version", "v5"]
-  sanitizers: [] # Example: ["--sanitizer", "address"]
-  diagnostics: [] # Example: ["--enable-ansi-color", "--export-compiler-errors"]
-  emission: [] # Example: ["-emit", "llvm-ir"]
-  experimental: [] # Example: ["-mode", "unstable"]
-  extra-args: [] # Example: ["--disable-frame-pointer"]
-
-linker:
-  compiler: auto # auto | clang | gcc
-  path: null # Example: "/usr/bin/clang"
-  cc-args: [] # Example: ["-lm", "-lpthread", "-L/usr/local/lib"]
-
-# Project configuration above is shared. Profiles only override build behavior.
-profiles:
-  dev:
-    optimization: O0 # Example: O1, O2, O3, Oz
-    debug: true
-    compiler-args: [] # Example: ["-cpu", "haswell"]
-    cc-args: [] # Example: ["-lm"]
-  release:
-    optimization: O3
-    debug: false
-    compiler-args: [] # Example: ["--disable-frame-pointer"]
-    cc-args: [] # Example: ["-flto"]
-"#
-    )
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DependencyConfiguration {
+    pub name: String,
+    pub version: semver::Version,
+    pub url: String,
+    pub branch: String,
+    pub directory: String,
 }
 
-pub fn load() -> Result<(std::path::PathBuf, Manifest), String> {
-    let current_directory: std::path::PathBuf = std::env::current_dir()
-        .map_err(|error| format!("Cannot determine the current directory: {error}."))?;
-
-    let mut candidate: std::path::PathBuf = current_directory;
-
-    loop {
-        let manifest_path: std::path::PathBuf = candidate.join("torio.yml");
-
-        if manifest_path.is_file() {
-            let content: String = std::fs::read_to_string(&manifest_path)
-                .map_err(|error| format!("Cannot read '{}': {error}.", manifest_path.display()))?;
-
-            let manifest: Manifest = serde_yaml::from_str(&content).map_err(|error| {
-                format!(
-                    "Invalid Torio manifest '{}': {error}.",
-                    manifest_path.display()
-                )
-            })?;
-
-            self::validate(&candidate, &manifest)?;
-            return Ok((candidate, manifest));
-        }
-
-        if !candidate.pop() {
-            break;
-        }
-    }
-
-    Err("No 'torio.yml' was found in the current directory or its parents.".into())
-}
-
-pub fn compiler_arguments(configuration: &CompilerConfiguration) -> Vec<String> {
-    let mut arguments: Vec<String> = Vec::new();
-
-    arguments.extend(configuration.general.iter().cloned());
-    arguments.extend(configuration.target.iter().cloned());
-    arguments.extend(configuration.optimization.iter().cloned());
-    arguments.extend(configuration.code_generation.iter().cloned());
-    arguments.extend(configuration.debug.iter().cloned());
-    arguments.extend(configuration.sanitizers.iter().cloned());
-    arguments.extend(configuration.diagnostics.iter().cloned());
-    arguments.extend(configuration.emission.iter().cloned());
-    arguments.extend(configuration.experimental.iter().cloned());
-    arguments.extend(configuration.extra_args.iter().cloned());
-    arguments
-}
+#[derive(Debug)]
+struct DependenciesBlock;
 
 fn validate(root: &std::path::Path, manifest: &Manifest) -> Result<(), String> {
     if manifest.schema != 1 {
@@ -330,6 +249,60 @@ fn validate(root: &std::path::Path, manifest: &Manifest) -> Result<(), String> {
         ));
     }
 
+    if let Some(library) = manifest.sources.lib.as_ref() {
+        if library.as_os_str().is_empty()
+            || library.is_absolute()
+            || library
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(format!(
+                "The 'sources.lib' entry '{}' must be a relative path inside the source directory.",
+                library.display()
+            ));
+        }
+
+        let extension: Option<&str> = library.extension().and_then(std::ffi::OsStr::to_str);
+
+        if !matches!(extension, Some("thrust" | "tht" | "🐦")) {
+            return Err(format!(
+                "The 'sources.lib' entry '{}' must be a Thrust source file.",
+                library.display()
+            ));
+        }
+
+        let entry: std::path::PathBuf = canonical_sources.join(library);
+
+        if !entry.is_file() {
+            return Err(format!(
+                "The 'sources.lib' entry '{}' does not exist in '{}'.",
+                library.display(),
+                manifest.sources.directory.display()
+            ));
+        }
+
+        let entry_metadata: std::fs::Metadata = std::fs::symlink_metadata(&entry)
+            .map_err(|error| format!("Cannot inspect '{}': {error}.", entry.display()))?;
+
+        if entry_metadata.file_type().is_symlink() {
+            return Err(format!(
+                "The 'sources.lib' entry '{}' cannot be a symbolic link.",
+                library.display()
+            ));
+        }
+
+        let canonical_entry: std::path::PathBuf = entry
+            .canonicalize()
+            .map_err(|error| format!("Cannot resolve '{}': {error}.", entry.display()))?;
+
+        if !canonical_entry.starts_with(&canonical_sources) {
+            return Err(format!(
+                "The 'sources.lib' entry '{}' escapes the source directory.",
+                library.display()
+            ));
+        }
+    }
+
     let linker: &str = manifest.linker.compiler.as_str();
 
     if !matches!(linker, "" | "auto" | "clang" | "gcc") {
@@ -360,7 +333,233 @@ fn validate(root: &std::path::Path, manifest: &Manifest) -> Result<(), String> {
         }
     }
 
+    crate::dependencies::validate_dependencies(&manifest.dependencies)?;
+
     Ok(())
+}
+
+pub fn write_dependencies(
+    root: &std::path::Path,
+    dependencies: &[DependencyConfiguration],
+) -> Result<(), String> {
+    let manifest_path: std::path::PathBuf = root.join("torio.yml");
+    let content: String = std::fs::read_to_string(&manifest_path)
+        .map_err(|error| format!("Cannot read '{}': {error}.", manifest_path.display()))?;
+    let block: String = DependenciesBlock::render(dependencies);
+    let updated: String = DependenciesBlock::splice(&content, &block);
+    let _: Manifest = serde_yaml::from_str(&updated).map_err(|error| {
+        format!("Cannot update '{}': {error}.", manifest_path.display())
+    })?;
+    let temporary: std::path::PathBuf = root.join("torio.yml.tmp");
+
+    std::fs::write(&temporary, &updated)
+        .map_err(|error| format!("Cannot write '{}': {error}.", temporary.display()))?;
+
+    #[cfg(windows)]
+    if manifest_path.exists() {
+        std::fs::remove_file(&manifest_path)
+            .map_err(|error| format!("Cannot replace '{}': {error}.", manifest_path.display()))?;
+    }
+
+    std::fs::rename(&temporary, &manifest_path)
+        .map_err(|error| format!("Cannot update '{}': {error}.", manifest_path.display()))?;
+
+    Ok(())
+}
+
+impl DependenciesBlock {
+    fn render(dependencies: &[DependencyConfiguration]) -> String {
+        if dependencies.is_empty() {
+            return "dependencies: []\n".to_string();
+        }
+
+        let serialized: String =
+            serde_yaml::to_string(dependencies).unwrap_or_default();
+        let mut rendered: String = String::from("dependencies:\n");
+
+        for line in serialized.lines() {
+            rendered.push_str("  ");
+            rendered.push_str(line);
+            rendered.push('\n');
+        }
+
+        rendered
+    }
+
+    fn splice(content: &str, block: &str) -> String {
+        let lines: Vec<&str> = content.lines().collect();
+        let start: Option<usize> = lines
+            .iter()
+            .position(|line| line.starts_with("dependencies:"));
+
+        let Some(start) = start else {
+            let mut rendered: String = content.trim_end().to_string();
+
+            rendered.push_str("\n\n");
+            rendered.push_str(block);
+
+            return rendered;
+        };
+
+        let mut end: usize = start + 1;
+
+        while end < lines.len() && lines[end].starts_with(' ') {
+            end += 1;
+        }
+
+        let mut rendered: String = String::new();
+
+        for line in &lines[..start] {
+            rendered.push_str(line);
+            rendered.push('\n');
+        }
+
+        rendered.push_str(block);
+
+        for line in &lines[end..] {
+            rendered.push_str(line);
+            rendered.push('\n');
+        }
+
+        rendered
+    }
+}
+
+pub fn template(name: &str, version: &semver::Version, project_type: ProjectType) -> String {
+    let project_type_name: &str = match project_type {
+        ProjectType::Executable => "executable",
+        ProjectType::Library => "library",
+    };
+
+    let sources_directory: &str = match project_type {
+        ProjectType::Executable => "src",
+        ProjectType::Library => "lib",
+    };
+
+    let sources_lib: String = match project_type {
+        ProjectType::Executable => String::new(),
+        ProjectType::Library => format!(
+            "\n  lib: {} # Library entry file, relative to directory.",
+            project_type.source_file_name(name)
+        ),
+    };
+
+    format!(
+        r#"# Torio project manifest format.
+schema: 1
+
+project:
+  name: {name}
+  version: 0.1.0
+  type: {project_type_name} # executable | library
+
+toolchain:
+  version: {version}
+  # compiler-variant: release # release | stripped
+
+sources:
+  directory: {sources_directory}{sources_lib}
+
+compiler:
+  warnings: false
+  general: [] # Example: ["-mode", "stable", "-abi", "system-v"]
+  target: [] # Example: ["-target", "x86_64", "-cpu", "haswell"]
+  optimization: [] # Example: ["--opt-passes", "-p{{instcombine,simplifycfg}}"]
+  code-generation: [] # Example: ["-reloc-model", "pic", "-code-model", "small"]
+  debug: [] # Example: ["-dbg", "-dbg-dwarf-version", "v5"]
+  sanitizers: [] # Example: ["--sanitizer", "address"]
+  diagnostics: [] # Example: ["--enable-ansi-color", "--export-compiler-errors"]
+  emission: [] # Example: ["-emit", "llvm-ir"]
+  experimental: [] # Example: ["-mode", "unstable"]
+  extra-args: [] # Example: ["--disable-frame-pointer"]
+
+linker:
+  compiler: auto # auto | clang | gcc
+  path: null # Example: "/usr/bin/clang"
+  cc-args: [] # Example: ["-lm", "-lpthread", "-L/usr/local/lib"]
+
+# Project configuration above is shared. Profiles only override build behavior.
+profiles:
+  dev:
+    optimization: O0 # Example: O1, O2, O3, Oz
+    debug: true
+    compiler-args: [] # Example: ["-cpu", "haswell"]
+    cc-args: [] # Example: ["-lm"]
+  release:
+    optimization: O3
+    debug: false
+    compiler-args: [] # Example: ["--disable-frame-pointer"]
+    cc-args: [] # Example: ["-flto"]
+
+# Dependencies on third-party libraries. torio add writes this block; the example shows the fields.
+# Uncomment and edit only when you vendor a library by hand.
+# dependencies:
+#   - name: examplelib # Library name, read from its torio.yml.
+#     version: 1.2.2 # Installed version; update and downgrade compare against it.
+#     url: https://github.com/example-org/examplelib # Repository to clone: GitHub, GitLab or Codeberg.
+#     branch: main # Branch that update follows; override it with --branch.
+#     directory: examplelib
+"#
+    )
+}
+
+pub fn load() -> Result<(std::path::PathBuf, Manifest), String> {
+    let current_directory: std::path::PathBuf = std::env::current_dir()
+        .map_err(|error| format!("Cannot determine the current directory: {error}."))?;
+    let mut candidate: std::path::PathBuf = current_directory;
+
+    loop {
+        let manifest_path: std::path::PathBuf = candidate.join("torio.yml");
+
+        if manifest_path.is_file() {
+            let manifest: Manifest = self::load_from(&candidate)?;
+
+            return Ok((candidate, manifest));
+        }
+
+        if !candidate.pop() {
+            break;
+        }
+    }
+
+    Err("No 'torio.yml' was found in the current directory or its parents.".into())
+}
+
+pub fn load_from(root: &std::path::Path) -> Result<Manifest, String> {
+    let manifest_path: std::path::PathBuf = root.join("torio.yml");
+
+    if !manifest_path.is_file() {
+        return Err(format!("No 'torio.yml' was found in '{}'.", root.display()));
+    }
+
+    let content: String = std::fs::read_to_string(&manifest_path)
+        .map_err(|error| format!("Cannot read '{}': {error}.", manifest_path.display()))?;
+    let manifest: Manifest = serde_yaml::from_str(&content).map_err(|error| {
+        format!(
+            "Invalid Torio manifest '{}': {error}.",
+            manifest_path.display()
+        )
+    })?;
+
+    self::validate(root, &manifest)?;
+
+    Ok(manifest)
+}
+
+pub fn compiler_arguments(configuration: &CompilerConfiguration) -> Vec<String> {
+    let mut arguments: Vec<String> = Vec::new();
+
+    arguments.extend(configuration.general.iter().cloned());
+    arguments.extend(configuration.target.iter().cloned());
+    arguments.extend(configuration.optimization.iter().cloned());
+    arguments.extend(configuration.code_generation.iter().cloned());
+    arguments.extend(configuration.debug.iter().cloned());
+    arguments.extend(configuration.sanitizers.iter().cloned());
+    arguments.extend(configuration.diagnostics.iter().cloned());
+    arguments.extend(configuration.emission.iter().cloned());
+    arguments.extend(configuration.experimental.iter().cloned());
+    arguments.extend(configuration.extra_args.iter().cloned());
+    arguments
 }
 
 #[cfg(test)]
@@ -419,5 +618,309 @@ mod tests {
             configuration.get_compiler_variant(),
             Some(CompilerVariant::Stripped)
         );
+    }
+
+    #[test]
+    fn renders_dependencies_into_a_template() {
+        let template: String = template(
+            "app",
+            &semver::Version::new(0, 2, 7),
+            ProjectType::Executable,
+        );
+        let dependencies: Vec<DependencyConfiguration> = vec![DependencyConfiguration {
+            name: "examplelib".into(),
+            version: semver::Version::new(1, 2, 2),
+            url: "https://github.com/example-org/examplelib".into(),
+            branch: "main".into(),
+            directory: "examplelib".into(),
+        }];
+        let block: String = DependenciesBlock::render(&dependencies);
+        let updated: String = DependenciesBlock::splice(&template, &block);
+        let manifest: Manifest = serde_yaml::from_str(&updated).unwrap();
+
+        assert_eq!(manifest.dependencies.len(), 1);
+        assert_eq!(manifest.dependencies[0].name, "examplelib");
+        assert_eq!(
+            manifest.dependencies[0].version,
+            semver::Version::new(1, 2, 2)
+        );
+        assert_eq!(updated.matches("\ndependencies:").count(), 1);
+    }
+
+    #[test]
+    fn replaces_an_existing_dependencies_block() {
+        let template: String = template(
+            "app",
+            &semver::Version::new(0, 2, 7),
+            ProjectType::Executable,
+        );
+        let first: String = DependenciesBlock::render(&[DependencyConfiguration {
+            name: "examplelib".into(),
+            version: semver::Version::new(1, 2, 2),
+            url: "https://github.com/example-org/examplelib".into(),
+            branch: "main".into(),
+            directory: "examplelib".into(),
+        }]);
+        let updated: String = DependenciesBlock::splice(&template, &first);
+        let second: String = DependenciesBlock::render(&[
+            DependencyConfiguration {
+                name: "examplelib".into(),
+                version: semver::Version::new(1, 3, 0),
+                url: "https://github.com/example-org/examplelib".into(),
+                branch: "main".into(),
+                directory: "examplelib".into(),
+            },
+            DependencyConfiguration {
+                name: "examplelib".into(),
+                version: semver::Version::new(1, 2, 2),
+                url: "https://codeberg.org/example-org/examplelib".into(),
+                branch: "main".into(),
+                directory: "examplelib-3f2a9c1d".into(),
+            },
+        ]);
+        let replaced: String = DependenciesBlock::splice(&updated, &second);
+        let manifest: Manifest = serde_yaml::from_str(&replaced).unwrap();
+
+        assert_eq!(manifest.dependencies.len(), 2);
+        assert_eq!(manifest.dependencies[1].directory, "examplelib-3f2a9c1d");
+        assert_eq!(replaced.matches("\ndependencies:").count(), 1);
+    }
+
+    #[test]
+    fn clears_the_dependencies_block() {
+        let template: String = template(
+            "app",
+            &semver::Version::new(0, 2, 7),
+            ProjectType::Executable,
+        );
+        let block: String = DependenciesBlock::render(&[DependencyConfiguration {
+            name: "examplelib".into(),
+            version: semver::Version::new(1, 2, 2),
+            url: "https://github.com/example-org/examplelib".into(),
+            branch: "main".into(),
+            directory: "examplelib".into(),
+        }]);
+        let updated: String = DependenciesBlock::splice(&template, &block);
+        let cleared: String = DependenciesBlock::splice(&updated, "dependencies: []\n");
+        let manifest: Manifest = serde_yaml::from_str(&cleared).unwrap();
+
+        assert!(manifest.dependencies.is_empty());
+        assert!(cleared.contains("dependencies: []"));
+        assert_eq!(cleared.matches("\ndependencies:").count(), 1);
+    }
+
+    #[test]
+    fn rejects_dependency_directory_escape() {
+        let dependencies: Vec<DependencyConfiguration> = vec![DependencyConfiguration {
+            name: "examplelib".into(),
+            version: semver::Version::new(1, 2, 2),
+            url: "https://github.com/example-org/examplelib".into(),
+            branch: "main".into(),
+            directory: "../examplelib".into(),
+        }];
+
+        assert!(crate::dependencies::validate_dependencies(&dependencies).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_dependency_directories() {
+        let dependencies: Vec<DependencyConfiguration> = vec![
+            DependencyConfiguration {
+                name: "examplelib".into(),
+                version: semver::Version::new(1, 2, 2),
+                url: "https://github.com/example-org/examplelib".into(),
+                branch: "main".into(),
+                directory: "examplelib".into(),
+            },
+            DependencyConfiguration {
+                name: "otherlib".into(),
+                version: semver::Version::new(2, 0, 0),
+                url: "https://codeberg.org/example-org/otherlib".into(),
+                branch: "main".into(),
+                directory: "examplelib".into(),
+            },
+        ];
+
+        assert!(crate::dependencies::validate_dependencies(&dependencies).is_err());
+    }
+
+    #[test]
+    fn loads_a_manifest_from_a_specific_root() {
+        let unique: u128 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root: std::path::PathBuf =
+            std::env::temp_dir().join(format!("torio-config-{unique}"));
+
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("torio.yml"),
+            template(
+                "app",
+                &semver::Version::new(0, 2, 7),
+                ProjectType::Executable,
+            ),
+        )
+        .unwrap();
+
+        let manifest: Manifest = load_from(&root).unwrap();
+
+        assert_eq!(manifest.project.name, "app");
+        assert!(manifest.dependencies.is_empty());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn names_source_files_after_the_project() {
+        assert_eq!(
+            ProjectType::Library.source_file_name("mathVec3D"),
+            "mathVec3D.thrust"
+        );
+        assert_eq!(
+            ProjectType::Executable.source_file_name("app"),
+            "main.thrust"
+        );
+    }
+
+    #[test]
+    fn library_template_declares_the_entry_file() {
+        let library_template: String = template(
+            "mathVec3D",
+            &semver::Version::new(0, 2, 7),
+            ProjectType::Library,
+        );
+        let library_manifest: Manifest = serde_yaml::from_str(&library_template).unwrap();
+
+        assert_eq!(
+            library_manifest.sources.lib,
+            Some(std::path::PathBuf::from("mathVec3D.thrust"))
+        );
+        assert!(library_template.contains("lib: mathVec3D.thrust"));
+
+        let executable_template: String = template(
+            "app",
+            &semver::Version::new(0, 2, 7),
+            ProjectType::Executable,
+        );
+        let executable_manifest: Manifest = serde_yaml::from_str(&executable_template).unwrap();
+
+        assert_eq!(executable_manifest.sources.lib, None);
+    }
+
+    #[test]
+    fn loads_library_manifests_with_and_without_the_entry() {
+        let unique: u128 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root: std::path::PathBuf =
+            std::env::temp_dir().join(format!("torio-library-{unique}"));
+        let manifest_content = |lib_line: &str| {
+            format!(
+                r#"schema: 1
+project:
+  name: mathVec3D
+  version: 0.1.0
+  type: library
+toolchain:
+  version: 0.2.7
+sources:
+  directory: lib
+{lib_line}
+compiler:
+  warnings: false
+linker:
+  compiler: auto
+profiles:
+  dev:
+    optimization: O0
+    debug: true
+  release:
+    optimization: O3
+    debug: false
+"#
+            )
+        };
+
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        std::fs::write(
+            root.join("lib").join("mathVec3D.thrust"),
+            "fn f() s32 @public { return 0; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("torio.yml"),
+            manifest_content("  lib: mathVec3D.thrust"),
+        )
+        .unwrap();
+
+        let manifest: Manifest = load_from(&root).unwrap();
+
+        assert_eq!(
+            manifest.sources.lib,
+            Some(std::path::PathBuf::from("mathVec3D.thrust"))
+        );
+
+        std::fs::write(root.join("torio.yml"), manifest_content("")).unwrap();
+
+        let legacy: Manifest = load_from(&root).unwrap();
+
+        assert_eq!(legacy.sources.lib, None);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_library_entries() {
+        let unique: u128 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root: std::path::PathBuf =
+            std::env::temp_dir().join(format!("torio-library-invalid-{unique}"));
+        let manifest_content = |lib_line: &str| {
+            format!(
+                r#"schema: 1
+project:
+  name: mathVec3D
+  version: 0.1.0
+  type: library
+toolchain:
+  version: 0.2.7
+sources:
+  directory: lib
+{lib_line}
+compiler:
+  warnings: false
+linker:
+  compiler: auto
+profiles:
+  dev:
+    optimization: O0
+    debug: true
+  release:
+    optimization: O3
+    debug: false
+"#
+            )
+        };
+
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        std::fs::write(root.join("lib").join("entry.rs"), "fn f() {}\n").unwrap();
+
+        for lib_line in [
+            "  lib: missing.thrust",
+            "  lib: ../escape.thrust",
+            "  lib: entry.rs",
+            "  lib: sub/../../escape.thrust",
+        ] {
+            std::fs::write(root.join("torio.yml"), manifest_content(lib_line)).unwrap();
+
+            assert!(load_from(&root).is_err(), "{lib_line}");
+        }
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

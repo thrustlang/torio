@@ -19,6 +19,8 @@
 pub mod cli;
 pub mod commands;
 pub mod config;
+pub mod dependencies;
+pub mod editor;
 pub mod toolchain;
 pub mod variant;
 

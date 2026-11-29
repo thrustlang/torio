@@ -63,30 +63,33 @@ impl BuildOutput {
 
 impl BuildOutput {
     #[inline]
-    pub fn get_artifact_mut(&mut self) -> &mut std::path::PathBuf {
+    pub fn get_mut_artifact(&mut self) -> &mut std::path::PathBuf {
         &mut self.artifact
     }
 
     #[inline]
-    pub fn get_project_root_mut(&mut self) -> &mut std::path::PathBuf {
+    pub fn get_mut_project_root(&mut self) -> &mut std::path::PathBuf {
         &mut self.project_root
     }
 
     #[inline]
-    pub fn get_project_type_mut(&mut self) -> &mut config::ProjectType {
+    pub fn get_mut_project_type(&mut self) -> &mut config::ProjectType {
         &mut self.project_type
     }
 }
 
 impl BuildOutput {
+    #[inline]
     pub fn set_artifact(&mut self, artifact: std::path::PathBuf) {
         self.artifact = artifact;
     }
 
+    #[inline]
     pub fn set_project_root(&mut self, project_root: std::path::PathBuf) {
         self.project_root = project_root;
     }
 
+    #[inline]
     pub fn set_project_type(&mut self, project_type: config::ProjectType) {
         self.project_type = project_type;
     }
@@ -98,18 +101,39 @@ pub fn compile(
     command_line_compiler_variant: Option<CompilerVariant>,
 ) -> Result<BuildOutput, String> {
     let (project_root, manifest): (std::path::PathBuf, config::Manifest) = config::load()?;
+
     let (configured_profile, profile_name): (&config::ProfileConfiguration, &str) = match profile {
         config::BuildProfile::Dev => (&manifest.profiles.dev, "dev"),
         config::BuildProfile::Release => (&manifest.profiles.release, "release"),
     };
+
     let compiler_variant: CompilerVariant = command_line_compiler_variant
         .or(manifest.toolchain.get_compiler_variant())
         .unwrap_or(toolchain::compiler_variant()?);
     let compiler: std::path::PathBuf =
         toolchain::compiler_path(&manifest.toolchain.version, compiler_variant)?;
     let sources_root: std::path::PathBuf = project_root.join(&manifest.sources.directory);
+    let thirdparty_root: std::path::PathBuf = project_root.join("thirdparty");
+
     let mut pending_directories: Vec<std::path::PathBuf> = vec![sources_root.clone()];
+
+    if thirdparty_root.is_dir() {
+        let thirdparty_metadata: std::fs::Metadata = std::fs::symlink_metadata(&thirdparty_root)
+            .map_err(|error| format!("Cannot inspect '{}': {error}.", thirdparty_root.display()))?;
+
+        if thirdparty_metadata.file_type().is_symlink() {
+            return Err(format!(
+                "'{}' cannot be a symbolic link.",
+                thirdparty_root.display()
+            ));
+        }
+
+        pending_directories.push(thirdparty_root.clone());
+    }
+
     let mut sources: Vec<std::path::PathBuf> = Vec::new();
+    let mut seen_sources: std::collections::HashSet<std::path::PathBuf> =
+        std::collections::HashSet::new();
 
     while let Some(directory) = pending_directories.pop() {
         let entries: std::fs::ReadDir = std::fs::read_dir(&directory).map_err(|error| {
@@ -126,7 +150,9 @@ pub fn compile(
                     directory.display()
                 )
             })?;
+
             let path: std::path::PathBuf = entry.path();
+
             let file_type: std::fs::FileType = entry
                 .file_type()
                 .map_err(|error| format!("Cannot inspect '{}': {error}.", path.display()))?;
@@ -139,14 +165,24 @@ pub fn compile(
             }
 
             if file_type.is_dir() {
-                pending_directories.push(path);
-                continue;
-            }
+                let hidden: bool = entry.file_name().to_string_lossy().starts_with('.');
+                let inside_thirdparty: bool = path.starts_with(&thirdparty_root);
 
-            let extension: Option<&str> = path.extension().and_then(std::ffi::OsStr::to_str);
+                if !(hidden && inside_thirdparty) {
+                    pending_directories.push(path);
+                }
+            } else if file_type.is_file() {
+                let extension: Option<&str> = path.extension().and_then(std::ffi::OsStr::to_str);
 
-            if matches!(extension, Some("thrust" | "tht" | "🐦")) {
-                sources.push(path);
+                if matches!(extension, Some("thrust" | "tht" | "🐦")) {
+                    let canonical: std::path::PathBuf = path.canonicalize().map_err(|error| {
+                        format!("Cannot resolve '{}': {error}.", path.display())
+                    })?;
+
+                    if seen_sources.insert(canonical) {
+                        sources.push(path);
+                    }
+                }
             }
         }
     }
@@ -184,15 +220,20 @@ pub fn compile(
         config::ProjectType::Executable if cfg!(windows) => {
             format!("{}.exe", manifest.project.name)
         }
+
         config::ProjectType::Executable => manifest.project.name.clone(),
+
         config::ProjectType::Library if cfg!(target_os = "windows") => {
             format!("{}.dll", manifest.project.name)
         }
+
         config::ProjectType::Library if cfg!(target_os = "macos") => {
             format!("lib{}.dylib", manifest.project.name)
         }
+
         config::ProjectType::Library => format!("lib{}.so", manifest.project.name),
     };
+
     let artifact: std::path::PathBuf = output_directory.join(artifact_name);
 
     if artifact.exists() {
@@ -312,14 +353,17 @@ pub fn compile(
     let mut child: std::process::Child = command
         .spawn()
         .map_err(|error| format!("Cannot execute '{}': {error}.", compiler.display()))?;
+
     let stdout: std::process::ChildStdout = child
         .stdout
         .take()
         .ok_or_else(|| "Cannot capture thrustc stdout.".to_string())?;
+
     let stderr: std::process::ChildStderr = child
         .stderr
         .take()
         .ok_or_else(|| "Cannot capture thrustc stderr.".to_string())?;
+
     let stderr_reader: std::thread::JoinHandle<Result<String, std::io::Error>> =
         std::thread::spawn(move || {
             let mut reader: std::io::BufReader<std::process::ChildStderr> =
