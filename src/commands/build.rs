@@ -20,8 +20,7 @@
 
 use std::io::{BufRead, IsTerminal};
 
-use crate::variant::CompilerVariant;
-use crate::{config, toolchain};
+use crate::{config, toolchain, variant};
 
 #[derive(Debug)]
 pub struct BuildOutput {
@@ -98,7 +97,7 @@ impl BuildOutput {
 pub fn compile(
     profile: config::BuildProfile,
     command_line_cc_args: Vec<String>,
-    command_line_compiler_variant: Option<CompilerVariant>,
+    command_line_compiler_variant: Option<variant::CompilerVariant>,
 ) -> Result<BuildOutput, String> {
     let (project_root, manifest): (std::path::PathBuf, config::Manifest) = config::load()?;
 
@@ -107,7 +106,7 @@ pub fn compile(
         config::BuildProfile::Release => (&manifest.profiles.release, "release"),
     };
 
-    let compiler_variant: CompilerVariant = command_line_compiler_variant
+    let compiler_variant: variant::CompilerVariant = command_line_compiler_variant
         .or(manifest.toolchain.get_compiler_variant())
         .unwrap_or(toolchain::compiler_variant()?);
     let compiler: std::path::PathBuf =
@@ -451,7 +450,7 @@ pub fn compile(
 pub fn execute(
     profile: config::BuildProfile,
     command_line_cc_args: Vec<String>,
-    command_line_compiler_variant: Option<CompilerVariant>,
+    command_line_compiler_variant: Option<variant::CompilerVariant>,
 ) -> Result<(), String> {
     let output: BuildOutput =
         self::compile(profile, command_line_cc_args, command_line_compiler_variant)?;

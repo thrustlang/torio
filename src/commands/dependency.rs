@@ -16,15 +16,14 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-use crate::config::{DependencyConfiguration, Manifest, ProjectType};
-use crate::dependencies::{DependencySync, RemoteManifest, RemoteSource, Workspace};
+use crate::{config, dependencies};
 
 pub fn downgrade(
     name: &str,
     requested_version: &str,
     requested_branch: Option<&str>,
 ) -> Result<(), String> {
-    let (project_root, mut manifest): (std::path::PathBuf, Manifest) = crate::config::load()?;
+    let (project_root, mut manifest): (std::path::PathBuf, config::Manifest) = config::load()?;
 
     let thirdparty: std::path::PathBuf = self::create_third_party_folder(&project_root)?;
     let version: semver::Version =
@@ -32,7 +31,7 @@ pub fn downgrade(
             .map_err(|error| format!("Invalid version '{requested_version}': {error}."))?;
 
     let index: usize = self::select_dependency_index(&manifest, name)?;
-    let entry: DependencyConfiguration = manifest.dependencies[index].clone();
+    let entry: config::DependencyConfiguration = manifest.dependencies[index].clone();
 
     if version >= entry.version {
         return Err(format!(
@@ -41,15 +40,15 @@ pub fn downgrade(
         ));
     }
 
-    crate::dependencies::Git::ensure_available()?;
+    dependencies::Git::ensure_available()?;
 
-    let source: RemoteSource = crate::dependencies::RemoteSource::parse(&entry.url)?;
+    let source: dependencies::RemoteSource = dependencies::RemoteSource::parse(&entry.url)?;
     let candidates: Vec<String> = match requested_branch {
         Some(branch) => vec![branch.to_string()],
         None => {
             let mut candidates: Vec<String> = vec![format!("v{version}"), version.to_string()];
 
-            for branch in crate::dependencies::DEFAULT_BRANCHES.iter() {
+            for branch in dependencies::DEFAULT_BRANCHES.iter() {
                 if !candidates
                     .iter()
                     .any(|candidate| candidate.as_str() == *branch)
@@ -62,14 +61,14 @@ pub fn downgrade(
         }
     };
 
-    let mut workspace: Workspace =
-        crate::dependencies::Workspace::create(&thirdparty, "downgrade")?;
-    let mut resolved: Option<(String, Manifest)> = None;
+    let mut workspace: dependencies::Workspace =
+        dependencies::Workspace::create(&thirdparty, "downgrade")?;
+    let mut resolved: Option<(String, config::Manifest)> = None;
 
     for candidate in candidates.iter() {
         if resolved.is_none() {
             if let Ok(Some(remote)) = source.fetch_manifest(candidate) {
-                if remote.get_project_type() == ProjectType::Library
+                if remote.get_project_type() == config::ProjectType::Library
                     && remote.get_version() == &version
                 {
                     resolved = Some(self::clone_branch(
@@ -86,16 +85,16 @@ pub fn downgrade(
         if resolved.is_none() {
             workspace.reset()?;
 
-            if crate::dependencies::Git::clone(
+            if dependencies::Git::clone(
                 source.get_clone_url(),
                 Some(candidate),
                 workspace.get_path(),
             )
             .is_ok()
             {
-                let package: Manifest = crate::config::load_from(workspace.get_path())?;
+                let package: config::Manifest = config::load_from(workspace.get_path())?;
 
-                if package.project.project_type == ProjectType::Library
+                if package.project.project_type == config::ProjectType::Library
                     && package.project.version == version
                 {
                     resolved = Some((candidate.clone(), package));
@@ -104,7 +103,7 @@ pub fn downgrade(
         }
     }
 
-    let (branch, package): (String, Manifest) = resolved.ok_or_else(|| {
+    let (branch, package): (String, config::Manifest) = resolved.ok_or_else(|| {
         format!(
             "No branch publishes version v{version} for '{}'. Tried: {}.",
             source.get_clone_url(),
@@ -146,14 +145,14 @@ pub fn downgrade(
         ));
     }
 
-    let plan: DependencySync = crate::dependencies::DependencySync::between(&folder, workspace.get_path())?;
+    let plan: dependencies::DependencySync = dependencies::DependencySync::between(&folder, workspace.get_path())?;
 
     plan.apply(&folder, workspace.get_path())?;
 
     manifest.dependencies[index].version = version.clone();
     manifest.dependencies[index].branch = branch.clone();
 
-    crate::config::write_dependencies(&project_root, &manifest.dependencies)?;
+    config::write_dependencies(&project_root, &manifest.dependencies)?;
 
     println!(
         "Downgraded {} v{} to v{version} from branch '{branch}'.",
@@ -164,19 +163,19 @@ pub fn downgrade(
 }
 
 fn locate_package(
-    source: &RemoteSource,
+    source: &dependencies::RemoteSource,
     requested_branch: Option<&str>,
     requested_version: Option<&semver::Version>,
-    workspace: &mut Workspace,
-) -> Result<(String, Manifest), String> {
+    workspace: &mut dependencies::Workspace,
+) -> Result<(String, config::Manifest), String> {
     if let Some(branch) = requested_branch {
-        let remote: Option<RemoteManifest> = source.fetch_manifest(branch).ok().flatten();
+        let remote: Option<dependencies::RemoteManifest> = source.fetch_manifest(branch).ok().flatten();
 
-        let (branch, package): (String, Manifest) =
+        let (branch, package): (String, config::Manifest) =
             self::clone_branch(source, Some(branch), workspace)?;
 
         if let Some(remote) = remote {
-            if remote.get_project_type() != ProjectType::Library {
+            if remote.get_project_type() != config::ProjectType::Library {
                 return Err(
                     "The torio.yml declares type 'executable'; third-party dependencies must be libraries."
                         .to_string(),
@@ -207,7 +206,7 @@ fn locate_package(
     if let Some(version) = requested_version {
         let mut candidates: Vec<String> = vec![format!("v{version}"), version.to_string()];
 
-        for branch in crate::dependencies::DEFAULT_BRANCHES.iter() {
+        for branch in dependencies::DEFAULT_BRANCHES.iter() {
             if !candidates
                 .iter()
                 .any(|candidate| candidate.as_str() == *branch)
@@ -216,12 +215,12 @@ fn locate_package(
             }
         }
 
-        let mut resolved: Option<(String, Manifest)> = None;
+        let mut resolved: Option<(String, config::Manifest)> = None;
 
         for candidate in candidates.iter() {
             if resolved.is_none() {
                 if let Ok(Some(remote)) = source.fetch_manifest(candidate) {
-                    if remote.get_project_type() == ProjectType::Library
+                    if remote.get_project_type() == config::ProjectType::Library
                         && remote.get_version() == version
                     {
                         resolved = Some(self::clone_branch(source, Some(candidate), workspace)?);
@@ -234,16 +233,16 @@ fn locate_package(
             if resolved.is_none() {
                 workspace.reset()?;
 
-                if crate::dependencies::Git::clone(
+                if dependencies::Git::clone(
                     source.get_clone_url(),
                     Some(candidate),
                     workspace.get_path(),
                 )
                 .is_ok()
                 {
-                    let package: Manifest = crate::config::load_from(workspace.get_path())?;
+                    let package: config::Manifest = config::load_from(workspace.get_path())?;
 
-                    if package.project.project_type == ProjectType::Library
+                    if package.project.project_type == config::ProjectType::Library
                         && &package.project.version == version
                     {
                         resolved = Some((candidate.clone(), package));
@@ -261,12 +260,12 @@ fn locate_package(
         });
     }
 
-    let mut resolved: Option<(String, Manifest)> = None;
+    let mut resolved: Option<(String, config::Manifest)> = None;
 
-    for branch in crate::dependencies::DEFAULT_BRANCHES.iter() {
+    for branch in dependencies::DEFAULT_BRANCHES.iter() {
         if resolved.is_none() {
             if let Ok(Some(remote)) = source.fetch_manifest(branch) {
-                if remote.get_project_type() != ProjectType::Library {
+                if remote.get_project_type() != config::ProjectType::Library {
                     return Err(format!(
                         "The torio.yml in branch '{branch}' declares type 'executable'; third-party dependencies must be libraries."
                     ));
@@ -289,10 +288,10 @@ pub fn add(
     requested_branch: Option<&str>,
     requested_version: Option<&str>,
 ) -> Result<(), String> {
-    let (project_root, manifest): (std::path::PathBuf, Manifest) = crate::config::load()?;
+    let (project_root, manifest): (std::path::PathBuf, config::Manifest) = config::load()?;
 
     let thirdparty: std::path::PathBuf = self::create_third_party_folder(&project_root)?;
-    let source: RemoteSource = crate::dependencies::RemoteSource::parse(url)?;
+    let source: dependencies::RemoteSource = dependencies::RemoteSource::parse(url)?;
     let version: Option<semver::Version> = match requested_version {
         Some(value) => Some(
             semver::Version::parse(value.trim_start_matches('v'))
@@ -301,17 +300,17 @@ pub fn add(
         None => None,
     };
 
-    crate::dependencies::Git::ensure_available()?;
+    dependencies::Git::ensure_available()?;
 
-    let mut workspace: Workspace = crate::dependencies::Workspace::create(&thirdparty, "add")?;
-    let (branch, package): (String, Manifest) =
+    let mut workspace: dependencies::Workspace = dependencies::Workspace::create(&thirdparty, "add")?;
+    let (branch, package): (String, config::Manifest) =
         self::locate_package(&source, requested_branch, version.as_ref(), &mut workspace)?;
     let name: String = package.project.name.clone();
     let installed_version: semver::Version = package.project.version.clone();
     let normalized_url: &str = source.get_normalized_url();
     let same_source: bool = manifest.dependencies.iter().any(|dependency| {
         dependency.name == name
-            && crate::dependencies::RemoteSource::parse(&dependency.url)
+            && dependencies::RemoteSource::parse(&dependency.url)
                 .is_ok_and(|candidate| candidate.get_normalized_url() == normalized_url)
     });
 
@@ -345,8 +344,8 @@ pub fn add(
         ));
     }
 
-    crate::dependencies::reject_symbolic_links(workspace.get_path())?;
-    crate::dependencies::Git::discard_history(workspace.get_path())?;
+    dependencies::reject_symbolic_links(workspace.get_path())?;
+    dependencies::Git::discard_history(workspace.get_path())?;
 
     let destination: std::path::PathBuf = thirdparty.join(&directory);
 
@@ -357,18 +356,18 @@ pub fn add(
         )
     })?;
 
-    let entry: DependencyConfiguration = DependencyConfiguration {
+    let entry: config::DependencyConfiguration = config::DependencyConfiguration {
         name: name.clone(),
         version: installed_version.clone(),
         url: source.get_clone_url().to_string(),
         branch: branch.clone(),
         directory: directory.clone(),
     };
-    let mut dependencies: Vec<DependencyConfiguration> = manifest.dependencies.clone();
+    let mut dependencies: Vec<config::DependencyConfiguration> = manifest.dependencies.clone();
 
     dependencies.push(entry);
 
-    if let Err(error) = crate::config::write_dependencies(&project_root, &dependencies) {
+    if let Err(error) = config::write_dependencies(&project_root, &dependencies) {
         let _ = std::fs::remove_dir_all(&destination);
 
         return Err(error);
@@ -380,12 +379,12 @@ pub fn add(
 }
 
 fn update_package(
-    entry: &DependencyConfiguration,
+    entry: &config::DependencyConfiguration,
     branch: &str,
     folder: &std::path::Path,
-    workspace: &mut Workspace,
+    workspace: &mut dependencies::Workspace,
 ) -> Result<(semver::Version, bool, usize, usize, usize), String> {
-    let source: RemoteSource = crate::dependencies::RemoteSource::parse(&entry.url)?;
+    let source: dependencies::RemoteSource = dependencies::RemoteSource::parse(&entry.url)?;
 
     if !folder.is_dir() {
         return Err(format!(
@@ -406,7 +405,7 @@ fn update_package(
     }
 
     if let Ok(Some(remote)) = source.fetch_manifest(branch) {
-        if remote.get_project_type() != ProjectType::Library {
+        if remote.get_project_type() != config::ProjectType::Library {
             return Err(format!(
                 "The torio.yml in branch '{branch}' declares type 'executable'; third-party dependencies must be libraries."
             ));
@@ -426,7 +425,7 @@ fn update_package(
 
     workspace.reset()?;
 
-    let (_resolved_branch, package): (String, Manifest) =
+    let (_resolved_branch, package): (String, config::Manifest) =
         self::clone_branch(&source, Some(branch), workspace)?;
 
     if package.project.name != entry.name {
@@ -443,7 +442,7 @@ fn update_package(
         ));
     }
 
-    let plan: DependencySync = crate::dependencies::DependencySync::between(folder, workspace.get_path())?;
+    let plan: dependencies::DependencySync = dependencies::DependencySync::between(folder, workspace.get_path())?;
     let updated: bool = !plan.is_empty() || package.project.version != entry.version;
 
     if updated {
@@ -460,25 +459,25 @@ fn update_package(
 }
 
 pub fn update(name: Option<&str>, requested_branch: Option<&str>) -> Result<(), String> {
-    let (project_root, mut manifest): (std::path::PathBuf, Manifest) = crate::config::load()?;
+    let (project_root, mut manifest): (std::path::PathBuf, config::Manifest) = config::load()?;
     let thirdparty: std::path::PathBuf = self::create_third_party_folder(&project_root)?;
 
     if manifest.dependencies.is_empty() {
         return Err("No third-party dependencies are installed in this project.".to_string());
     }
 
-    crate::dependencies::Git::ensure_available()?;
+    dependencies::Git::ensure_available()?;
 
     let indices: Vec<usize> = match name {
         Some(name) => vec![self::select_dependency_index(&manifest, name)?],
         None => (0..manifest.dependencies.len()).collect(),
     };
-    let mut workspace: Workspace = crate::dependencies::Workspace::create(&thirdparty, "update")?;
+    let mut workspace: dependencies::Workspace = dependencies::Workspace::create(&thirdparty, "update")?;
     let mut failures: Vec<String> = Vec::new();
     let mut changed: bool = false;
 
     for index in indices {
-        let entry: DependencyConfiguration = manifest.dependencies[index].clone();
+        let entry: config::DependencyConfiguration = manifest.dependencies[index].clone();
         let branch: String = requested_branch
             .map(str::to_string)
             .unwrap_or_else(|| entry.branch.clone());
@@ -509,7 +508,7 @@ pub fn update(name: Option<&str>, requested_branch: Option<&str>) -> Result<(), 
     }
 
     if changed {
-        crate::config::write_dependencies(&project_root, &manifest.dependencies)?;
+        config::write_dependencies(&project_root, &manifest.dependencies)?;
     }
 
     if failures.is_empty() {
@@ -523,9 +522,9 @@ pub fn update(name: Option<&str>, requested_branch: Option<&str>) -> Result<(), 
 }
 
 pub fn remove(name: &str) -> Result<(), String> {
-    let (project_root, manifest): (std::path::PathBuf, Manifest) = crate::config::load()?;
+    let (project_root, manifest): (std::path::PathBuf, config::Manifest) = config::load()?;
     let index: usize = self::select_dependency_index(&manifest, name)?;
-    let entry: DependencyConfiguration = manifest.dependencies[index].clone();
+    let entry: config::DependencyConfiguration = manifest.dependencies[index].clone();
     let thirdparty: std::path::PathBuf = project_root.join("thirdparty");
     let folder: std::path::PathBuf = thirdparty.join(&entry.directory);
 
@@ -561,11 +560,11 @@ pub fn remove(name: &str) -> Result<(), String> {
     std::fs::remove_dir_all(&folder)
         .map_err(|error| format!("Cannot remove '{}': {error}.", folder.display()))?;
 
-    let mut dependencies: Vec<DependencyConfiguration> = manifest.dependencies.clone();
+    let mut dependencies: Vec<config::DependencyConfiguration> = manifest.dependencies.clone();
 
     dependencies.remove(index);
 
-    crate::config::write_dependencies(&project_root, &dependencies)?;
+    config::write_dependencies(&project_root, &dependencies)?;
 
     println!(
         "Removed {} from thirdparty/{}.",
@@ -575,7 +574,7 @@ pub fn remove(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn select_dependency_index(manifest: &Manifest, name: &str) -> Result<usize, String> {
+fn select_dependency_index(manifest: &config::Manifest, name: &str) -> Result<usize, String> {
     let exact: Vec<usize> = manifest
         .dependencies
         .iter()
@@ -643,20 +642,20 @@ fn create_third_party_folder(root: &std::path::Path) -> Result<std::path::PathBu
 }
 
 fn clone_branch(
-    source: &RemoteSource,
+    source: &dependencies::RemoteSource,
     branch: Option<&str>,
-    workspace: &mut Workspace,
-) -> Result<(String, Manifest), String> {
-    crate::dependencies::Git::clone(source.get_clone_url(), branch, workspace.get_path())?;
+    workspace: &mut dependencies::Workspace,
+) -> Result<(String, config::Manifest), String> {
+    dependencies::Git::clone(source.get_clone_url(), branch, workspace.get_path())?;
 
     let branch: String = match branch {
         Some(branch) => branch.to_string(),
-        None => crate::dependencies::Git::current_branch(workspace.get_path())?,
+        None => dependencies::Git::current_branch(workspace.get_path())?,
     };
 
-    let package: Manifest = crate::config::load_from(workspace.get_path())?;
+    let package: config::Manifest = config::load_from(workspace.get_path())?;
 
-    if package.project.project_type != ProjectType::Library {
+    if package.project.project_type != config::ProjectType::Library {
         return Err(
             "The torio.yml declares type 'executable'; third-party dependencies must be libraries."
                 .to_string(),

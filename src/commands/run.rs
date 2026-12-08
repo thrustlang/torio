@@ -16,16 +16,16 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-use crate::variant::CompilerVariant;
-use crate::{commands, config};
+use crate::commands::build;
+use crate::{config, variant};
 
 pub fn execute(
     profile: config::BuildProfile,
     command_line_cc_args: Vec<String>,
-    command_line_compiler_variant: Option<CompilerVariant>,
+    command_line_compiler_variant: Option<variant::CompilerVariant>,
     arguments: Vec<std::ffi::OsString>,
 ) -> Result<i32, String> {
-    let output: commands::build::BuildOutput = commands::build::compile(
+    let output: build::BuildOutput = build::compile(
         profile,
         command_line_cc_args,
         command_line_compiler_variant,

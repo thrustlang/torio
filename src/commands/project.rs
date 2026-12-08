@@ -62,6 +62,7 @@ pub fn create(name: &str, project_type: config::ProjectType) -> Result<(), Strin
     };
 
     let sources_directory: std::path::PathBuf = project_directory.join(sources_name);
+    let tests_directory: std::path::PathBuf = project_directory.join("tests");
     let source_path: std::path::PathBuf = sources_directory.join(&source_file_name);
     let manifest_path: std::path::PathBuf = project_directory.join("torio.yml");
     let manifest: String = config::template(name, &version, project_type);
@@ -70,6 +71,13 @@ pub fn create(name: &str, project_type: config::ProjectType) -> Result<(), Strin
         format!(
             "Cannot create project directory '{}': {error}.",
             sources_directory.display()
+        )
+    })?;
+
+    std::fs::create_dir_all(&tests_directory).map_err(|error| {
+        format!(
+            "Cannot create test directory '{}': {error}.",
+            tests_directory.display()
         )
     })?;
 

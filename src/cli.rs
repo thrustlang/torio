@@ -18,8 +18,8 @@
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::config::{BuildProfile, ProjectType};
-use crate::variant::CompilerVariant;
+use crate::commands::{build, compiler, dependency, project, run, test};
+use crate::{config, toolchain, variant};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -56,6 +56,9 @@ enum Command {
 
     /// Build and run the current executable project.
     Run(RunArguments),
+
+    /// Compile and run every test under tests/.
+    Test(TestArguments),
 
     /// Invoke the compiler from the active toolchain directly.
     Thrustc(ThrustcArguments),
@@ -161,26 +164,26 @@ struct BuildArguments {
 
     /// Compiler binary variant to use: release or stripped.
     #[arg(long = "compiler", value_name = "VARIANT")]
-    compiler: Option<CompilerVariant>,
+    compiler: Option<variant::CompilerVariant>,
 }
 
 impl BuildArguments {
     #[inline]
-    fn get_compiler(&self) -> Option<CompilerVariant> {
+    fn get_compiler(&self) -> Option<variant::CompilerVariant> {
         self.compiler
     }
 }
 
 impl BuildArguments {
     #[inline]
-    fn get_mut_compiler(&mut self) -> &mut Option<CompilerVariant> {
+    fn get_mut_compiler(&mut self) -> &mut Option<variant::CompilerVariant> {
         &mut self.compiler
     }
 }
 
 impl BuildArguments {
     #[inline]
-    fn set_compiler(&mut self, compiler: Option<CompilerVariant>) {
+    fn set_compiler(&mut self, compiler: Option<variant::CompilerVariant>) {
         self.compiler = compiler;
     }
 }
@@ -200,7 +203,7 @@ struct RunArguments {
 
     /// Compiler binary variant to use: release or stripped.
     #[arg(long = "compiler", value_name = "VARIANT")]
-    compiler: Option<CompilerVariant>,
+    compiler: Option<variant::CompilerVariant>,
 
     /// Arguments passed unchanged to the compiled program after --.
     #[arg(last = true, allow_hyphen_values = true)]
@@ -209,21 +212,60 @@ struct RunArguments {
 
 impl RunArguments {
     #[inline]
-    fn get_compiler(&self) -> Option<CompilerVariant> {
+    fn get_compiler(&self) -> Option<variant::CompilerVariant> {
         self.compiler
     }
 }
 
 impl RunArguments {
     #[inline]
-    fn get_mut_compiler(&mut self) -> &mut Option<CompilerVariant> {
+    fn get_mut_compiler(&mut self) -> &mut Option<variant::CompilerVariant> {
         &mut self.compiler
     }
 }
 
 impl RunArguments {
     #[inline]
-    fn set_compiler(&mut self, compiler: Option<CompilerVariant>) {
+    fn set_compiler(&mut self, compiler: Option<variant::CompilerVariant>) {
+        self.compiler = compiler;
+    }
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Examples:\n  torio test\n  torio test --release\n  torio test --compiler stripped\n  torio test --cc-arg -lm"
+)]
+struct TestArguments {
+    /// Use the release profile.
+    #[arg(long)]
+    release: bool,
+
+    /// Forward one argument to the C compiler through thrustc -cc-args.
+    #[arg(long = "cc-arg", action = clap::ArgAction::Append, allow_hyphen_values = true)]
+    cc_args: Vec<String>,
+
+    /// Compiler binary variant to use: release or stripped.
+    #[arg(long = "compiler", value_name = "VARIANT")]
+    compiler: Option<variant::CompilerVariant>,
+}
+
+impl TestArguments {
+    #[inline]
+    fn get_compiler(&self) -> Option<variant::CompilerVariant> {
+        self.compiler
+    }
+}
+
+impl TestArguments {
+    #[inline]
+    fn get_mut_compiler(&mut self) -> &mut Option<variant::CompilerVariant> {
+        &mut self.compiler
+    }
+}
+
+impl TestArguments {
+    #[inline]
+    fn set_compiler(&mut self, compiler: Option<variant::CompilerVariant>) {
         self.compiler = compiler;
     }
 }
@@ -291,7 +333,7 @@ enum ToolchainCommand {
     Compiler {
         /// Variant to activate. The current variant is printed when omitted.
         #[arg(value_name = "VARIANT")]
-        variant: Option<CompilerVariant>,
+        variant: Option<variant::CompilerVariant>,
     },
 }
 
@@ -300,18 +342,18 @@ pub fn execute() -> Result<i32, String> {
 
     match cli.command {
         Command::New(arguments) => {
-            let project_type: ProjectType = if arguments.library {
-                ProjectType::Library
+            let project_type: config::ProjectType = if arguments.library {
+                config::ProjectType::Library
             } else {
-                ProjectType::Executable
+                config::ProjectType::Executable
             };
 
-            crate::commands::project::create(&arguments.name, project_type)?;
+            project::create(&arguments.name, project_type)?;
 
             Ok(0)
         }
         Command::Add(arguments) => {
-            crate::commands::dependency::add(
+            dependency::add(
                 &arguments.url,
                 arguments.branch.as_deref(),
                 arguments.version.as_deref(),
@@ -320,7 +362,7 @@ pub fn execute() -> Result<i32, String> {
             Ok(0)
         }
         Command::Update(arguments) => {
-            crate::commands::dependency::update(
+            dependency::update(
                 arguments.name.as_deref(),
                 arguments.branch.as_deref(),
             )?;
@@ -328,7 +370,7 @@ pub fn execute() -> Result<i32, String> {
             Ok(0)
         }
         Command::Downgrade(arguments) => {
-            crate::commands::dependency::downgrade(
+            dependency::downgrade(
                 &arguments.name,
                 &arguments.version,
                 arguments.branch.as_deref(),
@@ -337,63 +379,74 @@ pub fn execute() -> Result<i32, String> {
             Ok(0)
         }
         Command::Remove(arguments) => {
-            crate::commands::dependency::remove(&arguments.name)?;
+            dependency::remove(&arguments.name)?;
 
             Ok(0)
         }
         Command::Build(arguments) => {
-            let profile: BuildProfile = if arguments.release {
-                BuildProfile::Release
+            let profile: config::BuildProfile = if arguments.release {
+                config::BuildProfile::Release
             } else {
-                BuildProfile::Dev
+                config::BuildProfile::Dev
             };
 
-            let compiler: Option<CompilerVariant> = arguments.get_compiler();
+            let compiler: Option<variant::CompilerVariant> = arguments.get_compiler();
 
-            crate::commands::build::execute(profile, arguments.cc_args, compiler)?;
+            build::execute(profile, arguments.cc_args, compiler)?;
 
             Ok(0)
         }
         Command::Run(arguments) => {
-            let profile: BuildProfile = if arguments.release {
-                BuildProfile::Release
+            let profile: config::BuildProfile = if arguments.release {
+                config::BuildProfile::Release
             } else {
-                BuildProfile::Dev
+                config::BuildProfile::Dev
             };
 
-            let compiler: Option<CompilerVariant> = arguments.get_compiler();
+            let compiler: Option<variant::CompilerVariant> = arguments.get_compiler();
 
-            crate::commands::run::execute(profile, arguments.cc_args, compiler, arguments.arguments)
+            run::execute(profile, arguments.cc_args, compiler, arguments.arguments)
+        }
+        Command::Test(arguments) => {
+            let profile: config::BuildProfile = if arguments.release {
+                config::BuildProfile::Release
+            } else {
+                config::BuildProfile::Dev
+            };
+
+            let compiler: Option<variant::CompilerVariant> = arguments.get_compiler();
+
+            test::execute(profile, arguments.cc_args, compiler)
         }
         Command::Thrustc(arguments) => {
-            crate::commands::compiler::execute(arguments.arguments, None)
+            compiler::execute(arguments.arguments, None)
         }
         Command::ThrustcStripped(arguments) => {
-            crate::commands::compiler::execute(arguments.arguments, Some(CompilerVariant::Stripped))
+            compiler::execute(arguments.arguments, Some(variant::CompilerVariant::Stripped))
         }
         Command::Toolchain(arguments) => match arguments.command {
             ToolchainCommand::Install { version } => {
-                crate::toolchain::install(version.as_deref())?;
+                toolchain::install(version.as_deref())?;
 
                 Ok(0)
             }
             ToolchainCommand::Update => {
-                crate::toolchain::update()?;
+                toolchain::update()?;
 
                 Ok(0)
             }
             ToolchainCommand::List => {
-                crate::toolchain::list()?;
+                toolchain::list()?;
 
                 Ok(0)
             }
             ToolchainCommand::Use { version } => {
-                crate::toolchain::use_version(&version)?;
+                toolchain::use_version(&version)?;
 
                 Ok(0)
             }
             ToolchainCommand::Remove { version } => {
-                crate::toolchain::remove(&version)?;
+                toolchain::remove(&version)?;
 
                 Ok(0)
             }
@@ -401,14 +454,14 @@ pub fn execute() -> Result<i32, String> {
             ToolchainCommand::Compiler { variant } => {
                 match variant {
                     Some(variant) => {
-                        crate::toolchain::set_compiler_variant(variant)?;
+                        toolchain::set_compiler_variant(variant)?;
 
                         println!("Using the {variant} compiler variant.");
                     }
                     None => {
                         println!(
                             "Compiler variant: {}",
-                            crate::toolchain::compiler_variant()?
+                            toolchain::compiler_variant()?
                         );
                     }
                 }

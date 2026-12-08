@@ -21,3 +21,4 @@ pub mod compiler;
 pub mod dependency;
 pub mod project;
 pub mod run;
+pub mod test;

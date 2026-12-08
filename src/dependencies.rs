@@ -19,7 +19,7 @@
 use isahc::{config::RedirectPolicy, prelude::*};
 use serde::Deserialize;
 
-use crate::config::{DependencyConfiguration, ProjectType};
+use crate::config;
 
 pub const DEFAULT_BRANCHES: [&str; 2] = ["master", "main"];
 
@@ -45,7 +45,7 @@ struct RemoteProject {
     name: String,
     version: semver::Version,
     #[serde(rename = "type")]
-    project_type: ProjectType,
+    project_type: config::ProjectType,
 }
 
 #[derive(Debug, Deserialize)]
@@ -244,7 +244,7 @@ impl RemoteManifest {
     }
 
     #[inline]
-    pub fn get_project_type(&self) -> ProjectType {
+    pub fn get_project_type(&self) -> config::ProjectType {
         self.project.project_type
     }
 }
@@ -569,7 +569,7 @@ impl DependencySync {
     }
 }
 
-pub fn validate_dependencies(dependencies: &[DependencyConfiguration]) -> Result<(), String> {
+pub fn validate_dependencies(dependencies: &[config::DependencyConfiguration]) -> Result<(), String> {
     for dependency in dependencies {
         let name: &str = dependency.name.as_str();
         let valid_name: bool = !name.is_empty()

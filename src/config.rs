@@ -18,7 +18,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::variant::CompilerVariant;
+use crate::dependencies;
+use crate::variant;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -70,13 +71,13 @@ pub struct ProjectConfiguration {
 pub struct ToolchainConfiguration {
     pub version: semver::Version,
     #[serde(default, rename = "compiler-variant")]
-    compiler_variant: Option<CompilerVariant>,
+    compiler_variant: Option<variant::CompilerVariant>,
 }
 
 impl ToolchainConfiguration {
     pub fn new(
         version: semver::Version,
-        compiler_variant: Option<CompilerVariant>,
+        compiler_variant: Option<variant::CompilerVariant>,
     ) -> Self {
         Self {
             version,
@@ -86,24 +87,22 @@ impl ToolchainConfiguration {
 }
 
 impl ToolchainConfiguration {
-    pub fn get_compiler_variant(&self) -> Option<CompilerVariant> {
+    #[inline]
+    pub fn get_compiler_variant(&self) -> Option<variant::CompilerVariant> {
         self.compiler_variant
     }
 }
 
 impl ToolchainConfiguration {
-    pub fn get_compiler_variant_mut(
-        &mut self,
-    ) -> &mut Option<CompilerVariant> {
+    #[inline]
+    pub fn get_compiler_variant_mut(&mut self) -> &mut Option<variant::CompilerVariant> {
         &mut self.compiler_variant
     }
 }
 
 impl ToolchainConfiguration {
-    pub fn set_compiler_variant(
-        &mut self,
-        compiler_variant: Option<CompilerVariant>,
-    ) {
+    #[inline]
+    pub fn set_compiler_variant(&mut self, compiler_variant: Option<variant::CompilerVariant>) {
         self.compiler_variant = compiler_variant;
     }
 }
@@ -333,7 +332,7 @@ fn validate(root: &std::path::Path, manifest: &Manifest) -> Result<(), String> {
         }
     }
 
-    crate::dependencies::validate_dependencies(&manifest.dependencies)?;
+    dependencies::validate_dependencies(&manifest.dependencies)?;
 
     Ok(())
 }
@@ -347,9 +346,8 @@ pub fn write_dependencies(
         .map_err(|error| format!("Cannot read '{}': {error}.", manifest_path.display()))?;
     let block: String = DependenciesBlock::render(dependencies);
     let updated: String = DependenciesBlock::splice(&content, &block);
-    let _: Manifest = serde_yaml::from_str(&updated).map_err(|error| {
-        format!("Cannot update '{}': {error}.", manifest_path.display())
-    })?;
+    let _: Manifest = serde_yaml::from_str(&updated)
+        .map_err(|error| format!("Cannot update '{}': {error}.", manifest_path.display()))?;
     let temporary: std::path::PathBuf = root.join("torio.yml.tmp");
 
     std::fs::write(&temporary, &updated)
@@ -373,8 +371,7 @@ impl DependenciesBlock {
             return "dependencies: []\n".to_string();
         }
 
-        let serialized: String =
-            serde_yaml::to_string(dependencies).unwrap_or_default();
+        let serialized: String = serde_yaml::to_string(dependencies).unwrap_or_default();
         let mut rendered: String = String::from("dependencies:\n");
 
         for line in serialized.lines() {
@@ -565,19 +562,20 @@ pub fn compiler_arguments(configuration: &CompilerConfiguration) -> Vec<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::variant::CompilerVariant;
+    use crate::dependencies;
+    use crate::variant;
 
     #[test]
     fn constructs_toolchain_configuration() {
         let configuration: ToolchainConfiguration = ToolchainConfiguration::new(
             semver::Version::new(0, 2, 4),
-            Some(CompilerVariant::Stripped),
+            Some(variant::CompilerVariant::Stripped),
         );
 
         assert_eq!(configuration.version, semver::Version::new(0, 2, 4));
         assert_eq!(
             configuration.get_compiler_variant(),
-            Some(CompilerVariant::Stripped)
+            Some(variant::CompilerVariant::Stripped)
         );
     }
 
@@ -588,7 +586,7 @@ mod tests {
 
         assert_eq!(
             configuration.get_compiler_variant(),
-            Some(CompilerVariant::Stripped)
+            Some(variant::CompilerVariant::Stripped)
         );
     }
 
@@ -605,18 +603,18 @@ mod tests {
         let mut configuration: ToolchainConfiguration =
             serde_yaml::from_str("version: 0.2.4\n").unwrap();
 
-        configuration.set_compiler_variant(Some(CompilerVariant::Release));
+        configuration.set_compiler_variant(Some(variant::CompilerVariant::Release));
 
         assert_eq!(
             configuration.get_compiler_variant(),
-            Some(CompilerVariant::Release)
+            Some(variant::CompilerVariant::Release)
         );
 
-        *configuration.get_compiler_variant_mut() = Some(CompilerVariant::Stripped);
+        *configuration.get_compiler_variant_mut() = Some(variant::CompilerVariant::Stripped);
 
         assert_eq!(
             configuration.get_compiler_variant(),
-            Some(CompilerVariant::Stripped)
+            Some(variant::CompilerVariant::Stripped)
         );
     }
 
@@ -719,7 +717,7 @@ mod tests {
             directory: "../examplelib".into(),
         }];
 
-        assert!(crate::dependencies::validate_dependencies(&dependencies).is_err());
+        assert!(dependencies::validate_dependencies(&dependencies).is_err());
     }
 
     #[test]
@@ -741,7 +739,7 @@ mod tests {
             },
         ];
 
-        assert!(crate::dependencies::validate_dependencies(&dependencies).is_err());
+        assert!(dependencies::validate_dependencies(&dependencies).is_err());
     }
 
     #[test]
@@ -750,8 +748,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root: std::path::PathBuf =
-            std::env::temp_dir().join(format!("torio-config-{unique}"));
+        let root: std::path::PathBuf = std::env::temp_dir().join(format!("torio-config-{unique}"));
 
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(
@@ -815,8 +812,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root: std::path::PathBuf =
-            std::env::temp_dir().join(format!("torio-library-{unique}"));
+        let root: std::path::PathBuf = std::env::temp_dir().join(format!("torio-library-{unique}"));
         let manifest_content = |lib_line: &str| {
             format!(
                 r#"schema: 1

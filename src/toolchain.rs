@@ -22,7 +22,8 @@ use isahc::{config::RedirectPolicy, prelude::*};
 use serde::{Deserialize, Serialize};
 use std::io::{IsTerminal, Write};
 
-use crate::variant::CompilerVariant;
+use crate::editor;
+use crate::variant;
 
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
@@ -42,11 +43,11 @@ struct GithubAsset {
 struct Settings {
     active: Option<String>,
     #[serde(default, rename = "compiler-variant")]
-    compiler_variant: CompilerVariant,
+    compiler_variant: variant::CompilerVariant,
 }
 
 impl Settings {
-    fn new(active: Option<String>, compiler_variant: CompilerVariant) -> Self {
+    fn new(active: Option<String>, compiler_variant: variant::CompilerVariant) -> Self {
         Self {
             active,
             compiler_variant,
@@ -61,7 +62,7 @@ impl Settings {
     }
 
     #[inline]
-    fn get_compiler_variant(&self) -> CompilerVariant {
+    fn get_compiler_variant(&self) -> variant::CompilerVariant {
         self.compiler_variant
     }
 }
@@ -73,7 +74,7 @@ impl Settings {
     }
 
     #[inline]
-    fn set_compiler_variant(&mut self, compiler_variant: CompilerVariant) {
+    fn set_compiler_variant(&mut self, compiler_variant: variant::CompilerVariant) {
         self.compiler_variant = compiler_variant;
     }
 }
@@ -142,7 +143,7 @@ pub fn install(requested_version: Option<&str>) -> Result<semver::Version, Strin
 
     if existing_complete {
         self::activate(&version)?;
-        crate::editor::install_editors(&lsp_destination);
+        editor::install_editors(&lsp_destination);
         self::register_current_torio()?;
         self::diagnose_c_compiler();
         println!("Toolchain v{version} is already installed and is now active.");
@@ -264,7 +265,7 @@ pub fn install(requested_version: Option<&str>) -> Result<semver::Version, Strin
     let _ = std::fs::remove_dir_all(&staging);
 
     self::activate(&version)?;
-    crate::editor::install_editors(&lsp_destination);
+    editor::install_editors(&lsp_destination);
     self::register_current_torio()?;
     self::diagnose_c_compiler();
 
@@ -382,7 +383,7 @@ pub fn use_version(version: &str) -> Result<(), String> {
     }
 
     self::activate(&version)?;
-    crate::editor::install_editors(&lsp);
+    editor::install_editors(&lsp);
 
     println!("Using Thrust toolchain v{version}.");
 
@@ -428,7 +429,7 @@ pub fn list() -> Result<(), String> {
     let root: std::path::PathBuf = self::root()?;
     let compiler_root: std::path::PathBuf = root.join("compiler");
     let active: Option<semver::Version> = self::active_version()?;
-    let compiler_variant: CompilerVariant = self::compiler_variant()?;
+    let compiler_variant: variant::CompilerVariant = self::compiler_variant()?;
     let mut versions: Vec<semver::Version> = Vec::new();
 
     if compiler_root.is_dir() {
@@ -506,7 +507,7 @@ pub fn dispatch_shim(name: &str) -> Result<i32, String> {
 
 pub fn compiler_path(
     version: &semver::Version,
-    variant: CompilerVariant,
+    variant: variant::CompilerVariant,
 ) -> Result<std::path::PathBuf, String> {
     let root: std::path::PathBuf = self::root()?;
     let suffix: &str = if cfg!(windows) { ".exe" } else { "" };
@@ -993,7 +994,7 @@ fn read_settings() -> Result<Settings, String> {
     if !path.is_file() {
         return Ok(Settings::new(
             None,
-            CompilerVariant::default(),
+            variant::CompilerVariant::default(),
         ));
     }
 
@@ -1059,14 +1060,14 @@ pub fn root() -> Result<std::path::PathBuf, String> {
 }
 
 #[inline]
-pub fn compiler_variant() -> Result<CompilerVariant, String> {
+pub fn compiler_variant() -> Result<variant::CompilerVariant, String> {
     let settings: Settings = self::read_settings()?;
 
     Ok(settings.get_compiler_variant())
 }
 
 #[inline]
-pub fn set_compiler_variant(variant: CompilerVariant) -> Result<(), String> {
+pub fn set_compiler_variant(variant: variant::CompilerVariant) -> Result<(), String> {
     let mut settings: Settings = self::read_settings()?;
 
     settings.set_compiler_variant(variant);

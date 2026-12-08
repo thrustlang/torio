@@ -22,6 +22,7 @@ torio downgrade <name> --version <version> [--branch <branch>]
 torio remove <name>
 torio build [--release] [--compiler <variant>] [--cc-arg <argument>]
 torio run [--release] [--compiler <variant>] [--cc-arg <argument>] [-- <program arguments>]
+torio test [--release] [--compiler <variant>] [--cc-arg <argument>]
 torio thrustc-stripped [arguments]
 ```
 
