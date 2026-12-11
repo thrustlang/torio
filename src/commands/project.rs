@@ -66,6 +66,8 @@ pub fn create(name: &str, project_type: config::ProjectType) -> Result<(), Strin
     let source_path: std::path::PathBuf = sources_directory.join(&source_file_name);
     let manifest_path: std::path::PathBuf = project_directory.join("torio.yml");
     let manifest: String = config::template(name, &version, project_type);
+    let build_script_path: std::path::PathBuf = project_directory.join("build.thrust");
+    let build_script: &str = "// Torio build script.\n// It runs with the JIT only when this file defines fn main.\n//\n// Print directives to configure the project build:\n//   torio:link-search=/path/to/libraries\n//   torio:link-lib=z\n//   torio:link-lib-path=/path/to/library\n//   torio:cc-arg=-Wl,--as-needed\n//\n// fn main() s32 @public {\n//     io::print(\"torio:link-lib=z\\n\");\n//     return 0;\n// }\n";
 
     std::fs::create_dir_all(&sources_directory).map_err(|error| {
         format!(
@@ -96,6 +98,15 @@ pub fn create(name: &str, project_type: config::ProjectType) -> Result<(), Strin
         return Err(format!(
             "Cannot write '{}': {error}.",
             manifest_path.display()
+        ));
+    }
+
+    if let Err(error) = std::fs::write(&build_script_path, build_script) {
+        let _ = std::fs::remove_dir_all(&project_directory);
+
+        return Err(format!(
+            "Cannot write '{}': {error}.",
+            build_script_path.display()
         ));
     }
 

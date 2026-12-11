@@ -16,11 +16,13 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+pub mod build_script;
 pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod dependencies;
 pub mod editor;
+pub mod library_search;
 pub mod toolchain;
 pub mod variant;
 

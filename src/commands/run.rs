@@ -16,6 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+use crate::cli::BuildScriptArguments;
 use crate::commands::build;
 use crate::{config, variant};
 
@@ -23,12 +24,14 @@ pub fn execute(
     profile: config::BuildProfile,
     command_line_cc_args: Vec<String>,
     command_line_compiler_variant: Option<variant::CompilerVariant>,
+    build_script_arguments: BuildScriptArguments,
     arguments: Vec<std::ffi::OsString>,
 ) -> Result<i32, String> {
     let output: build::BuildOutput = build::compile(
         profile,
         command_line_cc_args,
         command_line_compiler_variant,
+        build_script_arguments,
     )?;
 
     if output.get_project_type() != config::ProjectType::Executable {

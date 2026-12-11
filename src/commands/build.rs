@@ -20,6 +20,8 @@
 
 use std::io::{BufRead, IsTerminal};
 
+use crate::build_script;
+use crate::cli::BuildScriptArguments;
 use crate::{config, toolchain, variant};
 
 #[derive(Debug)]
@@ -98,6 +100,7 @@ pub fn compile(
     profile: config::BuildProfile,
     command_line_cc_args: Vec<String>,
     command_line_compiler_variant: Option<variant::CompilerVariant>,
+    build_script_arguments: BuildScriptArguments,
 ) -> Result<BuildOutput, String> {
     let (project_root, manifest): (std::path::PathBuf, config::Manifest) = config::load()?;
 
@@ -111,6 +114,15 @@ pub fn compile(
         .unwrap_or(toolchain::compiler_variant()?);
     let compiler: std::path::PathBuf =
         toolchain::compiler_path(&manifest.toolchain.version, compiler_variant)?;
+
+    let build_script_output: build_script::BuildScriptOutput = build_script::execute(
+        &project_root,
+        &manifest,
+        profile,
+        &compiler,
+        &build_script_arguments,
+    )?;
+
     let sources_root: std::path::PathBuf = project_root.join(&manifest.sources.directory);
     let thirdparty_root: std::path::PathBuf = project_root.join("thirdparty");
 
@@ -245,6 +257,7 @@ pub fn compile(
     cc_args.extend(manifest.linker.cc_args.iter().cloned());
     cc_args.extend(configured_profile.cc_args.iter().cloned());
     cc_args.extend(command_line_cc_args);
+    cc_args.extend(build_script_output.get_linker_arguments().iter().cloned());
 
     for argument in cc_args.iter() {
         let reserves_output: bool = argument == "-o"
@@ -451,9 +464,14 @@ pub fn execute(
     profile: config::BuildProfile,
     command_line_cc_args: Vec<String>,
     command_line_compiler_variant: Option<variant::CompilerVariant>,
+    build_script_arguments: BuildScriptArguments,
 ) -> Result<(), String> {
-    let output: BuildOutput =
-        self::compile(profile, command_line_cc_args, command_line_compiler_variant)?;
+    let output: BuildOutput = self::compile(
+        profile,
+        command_line_cc_args,
+        command_line_compiler_variant,
+        build_script_arguments,
+    )?;
 
     println!("Built {}", output.get_artifact().display());
 

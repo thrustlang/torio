@@ -54,7 +54,16 @@ pub struct Manifest {
     pub linker: LinkerConfiguration,
     pub profiles: ProfilesConfiguration,
     #[serde(default)]
+    build: BuildConfiguration,
+    #[serde(default)]
     pub dependencies: Vec<DependencyConfiguration>,
+}
+
+impl Manifest {
+    #[inline]
+    pub fn get_build(&self) -> &BuildConfiguration {
+        &self.build
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -151,6 +160,179 @@ pub struct LinkerConfiguration {
     pub path: String,
     #[serde(default)]
     pub cc_args: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BuildConfiguration {
+    script: Option<std::path::PathBuf>,
+    enabled: bool,
+    #[serde(rename = "auto-link")]
+    auto_link: bool,
+    #[serde(rename = "search-paths")]
+    search_paths: Vec<std::path::PathBuf>,
+    libraries: Vec<String>,
+    arguments: Vec<String>,
+    environment: std::collections::BTreeMap<String, String>,
+    #[serde(rename = "rerun-if-changed")]
+    rerun_if_changed: Vec<std::path::PathBuf>,
+}
+
+impl Default for BuildConfiguration {
+    fn default() -> Self {
+        Self {
+            script: None,
+            enabled: true,
+            auto_link: true,
+            search_paths: Vec::new(),
+            libraries: Vec::new(),
+            arguments: Vec::new(),
+            environment: std::collections::BTreeMap::new(),
+            rerun_if_changed: Vec::new(),
+        }
+    }
+}
+
+impl BuildConfiguration {
+    #[inline]
+    pub fn new() -> Self {
+        Self {
+            script: None,
+            enabled: true,
+            auto_link: true,
+            search_paths: Vec::new(),
+            libraries: Vec::new(),
+            arguments: Vec::new(),
+            environment: std::collections::BTreeMap::new(),
+            rerun_if_changed: Vec::new(),
+        }
+    }
+}
+
+impl BuildConfiguration {
+    #[inline]
+    pub fn get_script(&self) -> &Option<std::path::PathBuf> {
+        &self.script
+    }
+
+    #[inline]
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    #[inline]
+    pub fn is_auto_link(&self) -> bool {
+        self.auto_link
+    }
+
+    #[inline]
+    pub fn get_search_paths(&self) -> &[std::path::PathBuf] {
+        &self.search_paths
+    }
+
+    #[inline]
+    pub fn get_libraries(&self) -> &[String] {
+        &self.libraries
+    }
+
+    #[inline]
+    pub fn get_arguments(&self) -> &[String] {
+        &self.arguments
+    }
+
+    #[inline]
+    pub fn get_environment(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.environment
+    }
+
+    #[inline]
+    pub fn get_rerun_if_changed(&self) -> &[std::path::PathBuf] {
+        &self.rerun_if_changed
+    }
+}
+
+impl BuildConfiguration {
+    #[inline]
+    pub fn get_script_mut(&mut self) -> &mut Option<std::path::PathBuf> {
+        &mut self.script
+    }
+
+    #[inline]
+    pub fn get_enabled_mut(&mut self) -> &mut bool {
+        &mut self.enabled
+    }
+
+    #[inline]
+    pub fn get_auto_link_mut(&mut self) -> &mut bool {
+        &mut self.auto_link
+    }
+
+    #[inline]
+    pub fn get_search_paths_mut(&mut self) -> &mut Vec<std::path::PathBuf> {
+        &mut self.search_paths
+    }
+
+    #[inline]
+    pub fn get_libraries_mut(&mut self) -> &mut Vec<String> {
+        &mut self.libraries
+    }
+
+    #[inline]
+    pub fn get_arguments_mut(&mut self) -> &mut Vec<String> {
+        &mut self.arguments
+    }
+
+    #[inline]
+    pub fn get_environment_mut(&mut self) -> &mut std::collections::BTreeMap<String, String> {
+        &mut self.environment
+    }
+
+    #[inline]
+    pub fn get_rerun_if_changed_mut(&mut self) -> &mut Vec<std::path::PathBuf> {
+        &mut self.rerun_if_changed
+    }
+}
+
+impl BuildConfiguration {
+    #[inline]
+    pub fn set_script(&mut self, value: Option<std::path::PathBuf>) {
+        self.script = value;
+    }
+
+    #[inline]
+    pub fn set_enabled(&mut self, value: bool) {
+        self.enabled = value;
+    }
+
+    #[inline]
+    pub fn set_auto_link(&mut self, value: bool) {
+        self.auto_link = value;
+    }
+
+    #[inline]
+    pub fn set_search_paths(&mut self, value: Vec<std::path::PathBuf>) {
+        self.search_paths = value;
+    }
+
+    #[inline]
+    pub fn set_libraries(&mut self, value: Vec<String>) {
+        self.libraries = value;
+    }
+
+    #[inline]
+    pub fn set_arguments(&mut self, value: Vec<String>) {
+        self.arguments = value;
+    }
+
+    #[inline]
+    pub fn set_environment(&mut self, value: std::collections::BTreeMap<String, String>) {
+        self.environment = value;
+    }
+
+    #[inline]
+    pub fn set_rerun_if_changed(&mut self, value: Vec<std::path::PathBuf>) {
+        self.rerun_if_changed = value;
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -332,6 +514,52 @@ fn validate(root: &std::path::Path, manifest: &Manifest) -> Result<(), String> {
         }
     }
 
+    if let Some(script) = manifest.build.get_script() {
+        if script.as_os_str().is_empty()
+            || script.is_absolute()
+            || script
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(format!(
+                "The 'build.script' entry '{}' must be a relative path inside the project.",
+                script.display()
+            ));
+        }
+
+        let extension: Option<&str> = script.extension().and_then(std::ffi::OsStr::to_str);
+
+        if !matches!(extension, Some("thrust" | "tht" | "🐦")) {
+            return Err(format!(
+                "The 'build.script' entry '{}' must be a Thrust source file.",
+                script.display()
+            ));
+        }
+
+        let script_path: std::path::PathBuf = root.join(script);
+
+        if !script_path.is_file() && script.as_path() != std::path::Path::new("build.thrust") {
+            return Err(format!(
+                "The 'build.script' entry '{}' does not exist.",
+                script.display()
+            ));
+        }
+    }
+
+    for library in manifest.build.get_libraries().iter() {
+        if library.is_empty() || library.starts_with('-') {
+            return Err(format!(
+                "The build library '{library}' must be a non-empty library name."
+            ));
+        }
+    }
+
+    for search_path in manifest.build.get_search_paths().iter() {
+        if search_path.as_os_str().is_empty() {
+            return Err("A 'build.search-paths' entry cannot be empty.".to_string());
+        }
+    }
+
     dependencies::validate_dependencies(&manifest.dependencies)?;
 
     Ok(())
@@ -442,7 +670,7 @@ pub fn template(name: &str, version: &semver::Version, project_type: ProjectType
     };
 
     format!(
-        r#"# Torio project manifest format.
+        r#"# Torio project manifest.
 schema: 1
 
 project:
@@ -474,6 +702,16 @@ linker:
   compiler: auto # auto | clang | gcc
   path: null # Example: "/usr/bin/clang"
   cc-args: [] # Example: ["-lm", "-lpthread", "-L/usr/local/lib"]
+
+build:
+  script: build.thrust # Build script executed with the JIT.
+  enabled: true
+  auto-link: true
+  search-paths: [] # Example: ["/usr/local/lib", "vendor/lib"]
+  libraries: [] # Example: ["m", "ssl"]
+  arguments: [] # Example: ["--release"]
+  environment: {{}} # Example: {{"PKG_CONFIG_PATH": "/usr/lib/pkgconfig"}}
+  rerun-if-changed: [] # Example: ["include/config.h"]
 
 # Project configuration above is shared. Profiles only override build behavior.
 profiles:

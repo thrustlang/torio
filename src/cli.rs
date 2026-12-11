@@ -150,6 +150,180 @@ struct RemoveArguments {
 }
 
 #[derive(Debug, Args)]
+pub struct BuildScriptArguments {
+    /// Build script to execute with the JIT instead of the default build.thrust.
+    #[arg(
+        long = "build-script",
+        value_name = "PATH",
+        conflicts_with = "no_build_script"
+    )]
+    script: Option<std::path::PathBuf>,
+
+    /// Skip the build script for this invocation.
+    #[arg(long = "no-build-script")]
+    no_build_script: bool,
+
+    /// Add a directory used to resolve build libraries.
+    #[arg(long = "link-search", value_name = "DIR", action = clap::ArgAction::Append)]
+    link_search: Vec<std::path::PathBuf>,
+
+    /// Add a library name resolved by Torio and passed to the linker.
+    #[arg(long = "link-lib", value_name = "NAME", action = clap::ArgAction::Append)]
+    link_lib: Vec<String>,
+
+    /// Add a library path passed directly to the linker.
+    #[arg(long = "link-lib-path", value_name = "PATH", action = clap::ArgAction::Append)]
+    link_lib_path: Vec<std::path::PathBuf>,
+
+    /// Disable automatic library name resolution.
+    #[arg(long = "no-auto-link")]
+    no_auto_link: bool,
+
+    /// Forward one argument to the build script.
+    #[arg(
+        long = "build-script-arg",
+        value_name = "ARG",
+        action = clap::ArgAction::Append,
+        allow_hyphen_values = true
+    )]
+    build_script_arg: Vec<String>,
+
+    /// Forward one environment variable to the build script as KEY=VALUE.
+    #[arg(
+        long = "build-script-env",
+        value_name = "KEY=VALUE",
+        action = clap::ArgAction::Append
+    )]
+    build_script_env: Vec<String>,
+}
+
+impl BuildScriptArguments {
+    #[inline]
+    pub fn get_script(&self) -> &Option<std::path::PathBuf> {
+        &self.script
+    }
+
+    #[inline]
+    pub fn is_no_build_script(&self) -> bool {
+        self.no_build_script
+    }
+
+    #[inline]
+    pub fn get_link_search(&self) -> &[std::path::PathBuf] {
+        &self.link_search
+    }
+
+    #[inline]
+    pub fn get_link_lib(&self) -> &[String] {
+        &self.link_lib
+    }
+
+    #[inline]
+    pub fn get_link_lib_path(&self) -> &[std::path::PathBuf] {
+        &self.link_lib_path
+    }
+
+    #[inline]
+    pub fn is_no_auto_link(&self) -> bool {
+        self.no_auto_link
+    }
+
+    #[inline]
+    pub fn get_build_script_arg(&self) -> &[String] {
+        &self.build_script_arg
+    }
+
+    #[inline]
+    pub fn get_build_script_env(&self) -> &[String] {
+        &self.build_script_env
+    }
+}
+
+impl BuildScriptArguments {
+    #[inline]
+    pub fn get_script_mut(&mut self) -> &mut Option<std::path::PathBuf> {
+        &mut self.script
+    }
+
+    #[inline]
+    pub fn get_no_build_script_mut(&mut self) -> &mut bool {
+        &mut self.no_build_script
+    }
+
+    #[inline]
+    pub fn get_link_search_mut(&mut self) -> &mut Vec<std::path::PathBuf> {
+        &mut self.link_search
+    }
+
+    #[inline]
+    pub fn get_link_lib_mut(&mut self) -> &mut Vec<String> {
+        &mut self.link_lib
+    }
+
+    #[inline]
+    pub fn get_link_lib_path_mut(&mut self) -> &mut Vec<std::path::PathBuf> {
+        &mut self.link_lib_path
+    }
+
+    #[inline]
+    pub fn get_no_auto_link_mut(&mut self) -> &mut bool {
+        &mut self.no_auto_link
+    }
+
+    #[inline]
+    pub fn get_build_script_arg_mut(&mut self) -> &mut Vec<String> {
+        &mut self.build_script_arg
+    }
+
+    #[inline]
+    pub fn get_build_script_env_mut(&mut self) -> &mut Vec<String> {
+        &mut self.build_script_env
+    }
+}
+
+impl BuildScriptArguments {
+    #[inline]
+    pub fn set_script(&mut self, value: Option<std::path::PathBuf>) {
+        self.script = value;
+    }
+
+    #[inline]
+    pub fn set_no_build_script(&mut self, value: bool) {
+        self.no_build_script = value;
+    }
+
+    #[inline]
+    pub fn set_link_search(&mut self, value: Vec<std::path::PathBuf>) {
+        self.link_search = value;
+    }
+
+    #[inline]
+    pub fn set_link_lib(&mut self, value: Vec<String>) {
+        self.link_lib = value;
+    }
+
+    #[inline]
+    pub fn set_link_lib_path(&mut self, value: Vec<std::path::PathBuf>) {
+        self.link_lib_path = value;
+    }
+
+    #[inline]
+    pub fn set_no_auto_link(&mut self, value: bool) {
+        self.no_auto_link = value;
+    }
+
+    #[inline]
+    pub fn set_build_script_arg(&mut self, value: Vec<String>) {
+        self.build_script_arg = value;
+    }
+
+    #[inline]
+    pub fn set_build_script_env(&mut self, value: Vec<String>) {
+        self.build_script_env = value;
+    }
+}
+
+#[derive(Debug, Args)]
 #[command(
     after_help = "Examples:\n  torio build\n  torio build --release\n  torio build --cc-arg -lm --cc-arg -lpthread\n  torio build --compiler stripped"
 )]
@@ -165,6 +339,9 @@ struct BuildArguments {
     /// Compiler binary variant to use: release or stripped.
     #[arg(long = "compiler", value_name = "VARIANT")]
     compiler: Option<variant::CompilerVariant>,
+
+    #[command(flatten)]
+    build_script: BuildScriptArguments,
 }
 
 impl BuildArguments {
@@ -208,6 +385,9 @@ struct RunArguments {
     /// Arguments passed unchanged to the compiled program after --.
     #[arg(last = true, allow_hyphen_values = true)]
     arguments: Vec<std::ffi::OsString>,
+
+    #[command(flatten)]
+    build_script: BuildScriptArguments,
 }
 
 impl RunArguments {
@@ -247,6 +427,9 @@ struct TestArguments {
     /// Compiler binary variant to use: release or stripped.
     #[arg(long = "compiler", value_name = "VARIANT")]
     compiler: Option<variant::CompilerVariant>,
+
+    #[command(flatten)]
+    build_script: BuildScriptArguments,
 }
 
 impl TestArguments {
@@ -362,10 +545,7 @@ pub fn execute() -> Result<i32, String> {
             Ok(0)
         }
         Command::Update(arguments) => {
-            dependency::update(
-                arguments.name.as_deref(),
-                arguments.branch.as_deref(),
-            )?;
+            dependency::update(arguments.name.as_deref(), arguments.branch.as_deref())?;
 
             Ok(0)
         }
@@ -392,7 +572,7 @@ pub fn execute() -> Result<i32, String> {
 
             let compiler: Option<variant::CompilerVariant> = arguments.get_compiler();
 
-            build::execute(profile, arguments.cc_args, compiler)?;
+            build::execute(profile, arguments.cc_args, compiler, arguments.build_script)?;
 
             Ok(0)
         }
@@ -405,7 +585,13 @@ pub fn execute() -> Result<i32, String> {
 
             let compiler: Option<variant::CompilerVariant> = arguments.get_compiler();
 
-            run::execute(profile, arguments.cc_args, compiler, arguments.arguments)
+            run::execute(
+                profile,
+                arguments.cc_args,
+                compiler,
+                arguments.build_script,
+                arguments.arguments,
+            )
         }
         Command::Test(arguments) => {
             let profile: config::BuildProfile = if arguments.release {
@@ -416,14 +602,13 @@ pub fn execute() -> Result<i32, String> {
 
             let compiler: Option<variant::CompilerVariant> = arguments.get_compiler();
 
-            test::execute(profile, arguments.cc_args, compiler)
+            test::execute(profile, arguments.cc_args, compiler, arguments.build_script)
         }
-        Command::Thrustc(arguments) => {
-            compiler::execute(arguments.arguments, None)
-        }
-        Command::ThrustcStripped(arguments) => {
-            compiler::execute(arguments.arguments, Some(variant::CompilerVariant::Stripped))
-        }
+        Command::Thrustc(arguments) => compiler::execute(arguments.arguments, None),
+        Command::ThrustcStripped(arguments) => compiler::execute(
+            arguments.arguments,
+            Some(variant::CompilerVariant::Stripped),
+        ),
         Command::Toolchain(arguments) => match arguments.command {
             ToolchainCommand::Install { version } => {
                 toolchain::install(version.as_deref())?;
@@ -459,10 +644,7 @@ pub fn execute() -> Result<i32, String> {
                         println!("Using the {variant} compiler variant.");
                     }
                     None => {
-                        println!(
-                            "Compiler variant: {}",
-                            toolchain::compiler_variant()?
-                        );
+                        println!("Compiler variant: {}", toolchain::compiler_variant()?);
                     }
                 }
 

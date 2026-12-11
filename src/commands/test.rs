@@ -21,6 +21,8 @@
 
 use std::io::Write;
 
+use crate::build_script;
+use crate::cli::BuildScriptArguments;
 use crate::{config, toolchain, variant};
 
 const TESTS_DIRECTORY: &str = "tests";
@@ -30,6 +32,7 @@ pub fn execute(
     profile: config::BuildProfile,
     command_line_cc_args: Vec<String>,
     command_line_compiler_variant: Option<variant::CompilerVariant>,
+    build_script_arguments: BuildScriptArguments,
 ) -> Result<i32, String> {
     let (project_root, manifest): (std::path::PathBuf, config::Manifest) = config::load()?;
 
@@ -38,6 +41,18 @@ pub fn execute(
         .unwrap_or(toolchain::compiler_variant()?);
     let compiler: std::path::PathBuf =
         toolchain::compiler_path(&manifest.toolchain.version, compiler_variant)?;
+
+    let build_script_output: build_script::BuildScriptOutput = build_script::execute(
+        &project_root,
+        &manifest,
+        profile,
+        &compiler,
+        &build_script_arguments,
+    )?;
+
+    let build_script_linker_arguments: Vec<String> =
+        build_script_output.get_linker_arguments().to_vec();
+
     let tests_root: std::path::PathBuf = project_root.join(TESTS_DIRECTORY);
 
     if !tests_root.exists() {
@@ -86,6 +101,7 @@ pub fn execute(
             &compiler,
             test_path,
             &command_line_cc_args,
+            &build_script_linker_arguments,
         ) {
             Ok(()) => println!("ok"),
             Err(message) => {
@@ -137,6 +153,7 @@ fn run_test(
     compiler: &std::path::Path,
     test_path: &std::path::Path,
     command_line_cc_args: &[String],
+    build_script_linker_arguments: &[String],
 ) -> Result<(), String> {
     if !self::has_main_function(test_path)? {
         return Err("Test file must define 'fn main'.".into());
@@ -172,6 +189,7 @@ fn run_test(
         &build_directory,
         &artifact,
         command_line_cc_args,
+        build_script_linker_arguments,
     )?;
 
     let status: std::process::ExitStatus = std::process::Command::new(&artifact)
@@ -250,6 +268,7 @@ fn compile_test(
     build_directory: &std::path::Path,
     artifact: &std::path::Path,
     command_line_cc_args: &[String],
+    build_script_linker_arguments: &[String],
 ) -> Result<(), String> {
     let (configured_profile, _profile_name): (&config::ProfileConfiguration, &str) = match profile {
         config::BuildProfile::Dev => (&manifest.profiles.dev, "dev"),
@@ -261,6 +280,7 @@ fn compile_test(
     cc_args.extend(manifest.linker.cc_args.iter().cloned());
     cc_args.extend(configured_profile.cc_args.iter().cloned());
     cc_args.extend(command_line_cc_args.iter().cloned());
+    cc_args.extend(build_script_linker_arguments.iter().cloned());
 
     for argument in cc_args.iter() {
         let reserves_output: bool = argument == "-o"
