@@ -163,7 +163,7 @@ impl RemoteSource {
 impl RemoteSource {
     #[inline]
     pub fn fetch_manifest(&self, branch: &str) -> Result<Option<RemoteManifest>, String> {
-        let Some(raw_url) = self.raw_manifest_url(branch) else {
+        let Some(raw_url) = self.get_raw_manifest_url(branch) else {
             return Ok(None);
         };
 
@@ -184,7 +184,7 @@ impl RemoteSource {
         format!("{short:08x}")
     }
 
-    fn raw_manifest_url(&self, branch: &str) -> Option<String> {
+    fn get_raw_manifest_url(&self, branch: &str) -> Option<String> {
         match self.host {
             RemoteHost::GitHub => Some(format!(
                 "https://raw.githubusercontent.com/{}/{}/{branch}/torio.yml",
@@ -569,7 +569,9 @@ impl DependencySync {
     }
 }
 
-pub fn validate_dependencies(dependencies: &[config::DependencyConfiguration]) -> Result<(), String> {
+pub fn validate_dependencies(
+    dependencies: &[config::DependencyConfiguration],
+) -> Result<(), String> {
     for dependency in dependencies {
         let name: &str = dependency.name.as_str();
         let valid_name: bool = !name.is_empty()
@@ -689,7 +691,7 @@ mod tests {
             "https://github.com/example-org/examplelib"
         );
         assert_eq!(
-            github.raw_manifest_url("main").unwrap(),
+            github.get_raw_manifest_url("main").unwrap(),
             "https://raw.githubusercontent.com/example-org/examplelib/main/torio.yml"
         );
 
@@ -697,7 +699,7 @@ mod tests {
             RemoteSource::parse("git@gitlab.com:example-org/examplelib.git").unwrap();
 
         assert_eq!(
-            gitlab.raw_manifest_url("main").unwrap(),
+            gitlab.get_raw_manifest_url("main").unwrap(),
             "https://gitlab.com/example-org/examplelib/-/raw/main/torio.yml"
         );
 
@@ -705,14 +707,14 @@ mod tests {
             RemoteSource::parse("ssh://git@codeberg.org/example-org/examplelib").unwrap();
 
         assert_eq!(
-            codeberg.raw_manifest_url("main").unwrap(),
+            codeberg.get_raw_manifest_url("main").unwrap(),
             "https://codeberg.org/example-org/examplelib/raw/branch/main/torio.yml"
         );
 
         let unknown: RemoteSource =
             RemoteSource::parse("https://git.example.com/example-org/examplelib").unwrap();
 
-        assert!(unknown.raw_manifest_url("main").is_none());
+        assert!(unknown.get_raw_manifest_url("main").is_none());
     }
 
     #[test]
@@ -720,11 +722,11 @@ mod tests {
         let local: RemoteSource = RemoteSource::parse("http://127.0.0.1:8931/testlib.git").unwrap();
 
         assert_eq!(local.get_normalized_url(), "https://127.0.0.1:8931/testlib");
-        assert!(local.raw_manifest_url("main").is_none());
+        assert!(local.get_raw_manifest_url("main").is_none());
 
         let daemon: RemoteSource = RemoteSource::parse("git://127.0.0.1:9418/testlib").unwrap();
 
-        assert!(daemon.raw_manifest_url("main").is_none());
+        assert!(daemon.get_raw_manifest_url("main").is_none());
     }
 
     #[test]
