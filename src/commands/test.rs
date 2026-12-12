@@ -215,19 +215,21 @@ fn collect_test_sources(
     let mut sources: Vec<std::path::PathBuf> = Vec::new();
     let mut seen: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
 
-    if manifest.project.project_type == config::ProjectType::Library {
-        let library_root: std::path::PathBuf = project_root.join(&manifest.sources.directory);
+    let project_sources_root: std::path::PathBuf = project_root.join(&manifest.sources.directory);
 
-        if !library_root.is_dir() {
-            return Err(format!(
-                "The library source directory '{}' does not exist.",
-                library_root.display()
-            ));
+    if !project_sources_root.is_dir() {
+        return Err(format!(
+            "The source directory '{}' does not exist.",
+            project_sources_root.display()
+        ));
+    }
+
+    for source in self::discover_test_sources(&project_sources_root, false)? {
+        if self::has_main_function(&source)? {
+            continue;
         }
 
-        for source in self::discover_test_sources(&library_root, false)? {
-            self::push_unique(&mut sources, &mut seen, source)?;
-        }
+        self::push_unique(&mut sources, &mut seen, source)?;
     }
 
     let thirdparty_root: std::path::PathBuf = project_root.join(THIRDPARTY_DIRECTORY);

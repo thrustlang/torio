@@ -726,8 +726,9 @@ profiles:
     compiler-args: [] # Example: ["--disable-frame-pointer"]
     cc-args: [] # Example: ["-flto"]
 
-# Dependencies on third-party libraries. torio add writes this block; the example shows the fields.
-# Uncomment and edit only when you vendor a library by hand.
+# Remote dependencies on third-party libraries management. torio add writes this block.
+# Note: torio and thrustc automatically links thrust files from thirdparty/, that is why Torio and torio.yml does not have
+# local dependecies management. This section is only for remote management on thirdparty/
 # dependencies:
 #   - name: examplelib # Library name, read from its torio.yml.
 #     version: 1.2.2 # Installed version; update and downgrade compare against it.
