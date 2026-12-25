@@ -178,7 +178,7 @@ fn run_test(
     }
 
     let sources: Vec<std::path::PathBuf> =
-        self::collect_test_sources(project_root, manifest, test_path)?;
+        self::collect_compilable_sources(project_root, manifest, test_path)?;
 
     self::compile_test(
         project_root,
@@ -207,7 +207,7 @@ fn run_test(
     Ok(())
 }
 
-fn collect_test_sources(
+pub(crate) fn collect_compilable_sources(
     project_root: &std::path::Path,
     manifest: &config::Manifest,
     test_path: &std::path::Path,
@@ -301,7 +301,26 @@ fn compile_test(
     cc_args.push("-o".into());
     cc_args.push(artifact.to_string_lossy().to_string());
 
-    let serialized_cc_args: String = self::serialize_cc_args(&cc_args);
+    let mut serialized_cc_args: String = String::new();
+
+    for argument in cc_args.iter() {
+        if !serialized_cc_args.is_empty() {
+            serialized_cc_args.push(';');
+        }
+
+        serialized_cc_args.push('"');
+
+        for character in argument.chars() {
+            if character == '\\' || character == '"' {
+                serialized_cc_args.push('\\');
+            }
+
+            serialized_cc_args.push(character);
+        }
+
+        serialized_cc_args.push('"');
+    }
+
     let mut compiler_arguments: Vec<String> = vec![
         "-build-dir".into(),
         build_directory.to_string_lossy().to_string(),
@@ -363,30 +382,6 @@ fn compile_test(
     Ok(())
 }
 
-fn serialize_cc_args(arguments: &[String]) -> String {
-    let mut serialized: String = String::new();
-
-    for argument in arguments.iter() {
-        if !serialized.is_empty() {
-            serialized.push(';');
-        }
-
-        serialized.push('"');
-
-        for character in argument.chars() {
-            if character == '\\' || character == '"' {
-                serialized.push('\\');
-            }
-
-            serialized.push(character);
-        }
-
-        serialized.push('"');
-    }
-
-    serialized
-}
-
 fn discover_test_sources(
     directory: &std::path::Path,
     skip_hidden: bool,
@@ -424,7 +419,7 @@ fn discover_test_sources(
                 if !(skip_hidden && hidden) {
                     pending.push(path);
                 }
-            } else if file_type.is_file() && self::is_supported_source(&path) {
+            } else if file_type.is_file() && self::is_supported_thrust_file_source(&path) {
                 sources.push(path);
             }
         }
@@ -435,7 +430,8 @@ fn discover_test_sources(
     Ok(sources)
 }
 
-fn is_supported_source(path: &std::path::Path) -> bool {
+#[inline]
+fn is_supported_thrust_file_source(path: &std::path::Path) -> bool {
     let extension: Option<&str> = path.extension().and_then(std::ffi::OsStr::to_str);
 
     matches!(extension, Some("thrust" | "tht" | "🐦"))
@@ -487,8 +483,14 @@ mod tests {
 
     #[test]
     fn filters_supported_source_extensions() {
-        assert!(is_supported_source(&std::path::PathBuf::from("a.thrust")));
-        assert!(is_supported_source(&std::path::PathBuf::from("a.tht")));
-        assert!(!is_supported_source(&std::path::PathBuf::from("a.rs")));
+        assert!(is_supported_thrust_file_source(&std::path::PathBuf::from(
+            "a.thrust"
+        )));
+        assert!(is_supported_thrust_file_source(&std::path::PathBuf::from(
+            "a.tht"
+        )));
+        assert!(!is_supported_thrust_file_source(&std::path::PathBuf::from(
+            "a.rs"
+        )));
     }
 }

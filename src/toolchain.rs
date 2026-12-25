@@ -124,8 +124,15 @@ pub fn install(requested_version: Option<&str>) -> Result<semver::Version, Strin
     let executable_suffix: &str = if cfg!(windows) { ".exe" } else { "" };
     let compiler_name: String = format!("thrustc{executable_suffix}");
     let stripped_name: String = format!("thrustc-stripped{executable_suffix}");
+
     let lsp_name: String = format!("thrustc_lsp{executable_suffix}");
     let lsp_stripped_name: String = format!("thrustc_lsp-stripped{executable_suffix}");
+    let arc_runtime_name: &str = if cfg!(windows) {
+        "thrustc_arc_runtime.lib"
+    } else {
+        "libthrustc_arc_runtime.a"
+    };
+
     let has_vsix: bool = std::fs::read_dir(&lsp_destination)
         .ok()
         .is_some_and(|entries| {
@@ -137,6 +144,7 @@ pub fn install(requested_version: Option<&str>) -> Result<semver::Version, Strin
         });
     let existing_complete: bool = compiler_destination.join(&compiler_name).is_file()
         && compiler_destination.join(&stripped_name).is_file()
+        && compiler_destination.join(arc_runtime_name).is_file()
         && lsp_destination.join(&lsp_name).is_file()
         && lsp_destination.join(&lsp_stripped_name).is_file()
         && has_vsix;
@@ -188,17 +196,19 @@ pub fn install(requested_version: Option<&str>) -> Result<semver::Version, Strin
     };
 
     for asset in release.assets.iter() {
-        let destination: Option<std::path::PathBuf> =
-            if asset.name == compiler_name || asset.name == stripped_name {
-                Some(staging_compiler.join(&asset.name))
-            } else if asset.name == lsp_name
-                || asset.name == lsp_stripped_name
-                || (asset.name.starts_with("thrustlang-vscode-") && asset.name.ends_with(".vsix"))
-            {
-                Some(staging_lsp.join(&asset.name))
-            } else {
-                None
-            };
+        let destination: Option<std::path::PathBuf> = if asset.name == compiler_name
+            || asset.name == stripped_name
+            || asset.name == arc_runtime_name
+        {
+            Some(staging_compiler.join(&asset.name))
+        } else if asset.name == lsp_name
+            || asset.name == lsp_stripped_name
+            || (asset.name.starts_with("thrustlang-vscode-") && asset.name.ends_with(".vsix"))
+        {
+            Some(staging_lsp.join(&asset.name))
+        } else {
+            None
+        };
 
         if let Some(destination) = destination {
             if let Some(handle) = spinner.as_ref() {
@@ -265,7 +275,9 @@ pub fn install(requested_version: Option<&str>) -> Result<semver::Version, Strin
     let _ = std::fs::remove_dir_all(&staging);
 
     self::activate(&version)?;
+
     editor::install_editors(&lsp_destination);
+
     self::register_current_torio()?;
     self::diagnose_c_compiler();
 
@@ -325,7 +337,21 @@ fn select_toolchain_release(
     let stripped_name: String = format!("thrustc-stripped{executable_suffix}");
     let lsp_name: String = format!("thrustc_lsp{executable_suffix}");
     let lsp_stripped_name: String = format!("thrustc_lsp-stripped{executable_suffix}");
-    let required_assets: [String; 4] = [compiler_name, stripped_name, lsp_name, lsp_stripped_name];
+
+    let arc_runtime_name: String = if cfg!(windows) {
+        "thrustc_arc_runtime.lib".into()
+    } else {
+        "libthrustc_arc_runtime.a".into()
+    };
+
+    let required_assets: [String; 5] = [
+        compiler_name,
+        stripped_name,
+        lsp_name,
+        lsp_stripped_name,
+        arc_runtime_name,
+    ];
+
     let mut missing_assets: Vec<String> = required_assets
         .into_iter()
         .filter(|required| !release.assets.iter().any(|asset| asset.name == *required))
@@ -422,6 +448,7 @@ pub fn remove(version: &str) -> Result<(), String> {
     }
 
     println!("Removed Thrust toolchain v{version}.");
+
     Ok(())
 }
 
@@ -429,7 +456,6 @@ pub fn list() -> Result<(), String> {
     let root: std::path::PathBuf = self::root()?;
     let compiler_root: std::path::PathBuf = root.join("compiler");
     let active: Option<semver::Version> = self::active_version()?;
-    let compiler_variant: variant::CompilerVariant = self::compiler_variant()?;
     let mut versions: Vec<semver::Version> = Vec::new();
 
     if compiler_root.is_dir() {
@@ -462,11 +488,7 @@ pub fn list() -> Result<(), String> {
             " "
         };
 
-        if active.as_ref() == Some(&version) {
-            println!("{marker} v{version} ({compiler_variant})");
-        } else {
-            println!("{marker} v{version}");
-        }
+        println!("{marker} v{version}");
     }
 
     Ok(())
@@ -992,10 +1014,7 @@ fn read_settings() -> Result<Settings, String> {
     let path: std::path::PathBuf = root.join("settings.yml");
 
     if !path.is_file() {
-        return Ok(Settings::new(
-            None,
-            variant::CompilerVariant::default(),
-        ));
+        return Ok(Settings::new(None, variant::CompilerVariant::default()));
     }
 
     let content: String = std::fs::read_to_string(&path)
@@ -1097,12 +1116,18 @@ mod tests {
 
     fn complete_assets(vsix_version: &str) -> Vec<String> {
         let suffix: &str = if cfg!(windows) { ".exe" } else { "" };
+        let arc_runtime_name: &str = if cfg!(windows) {
+            "thrustc_arc_runtime.lib"
+        } else {
+            "libthrustc_arc_runtime.a"
+        };
 
         vec![
             format!("thrustc{suffix}"),
             format!("thrustc-stripped{suffix}"),
             format!("thrustc_lsp{suffix}"),
             format!("thrustc_lsp-stripped{suffix}"),
+            arc_runtime_name.into(),
             format!("thrustlang-vscode-{vsix_version}.vsix"),
         ]
     }
@@ -1148,6 +1173,21 @@ mod tests {
         assert!(error.contains("thrustc-test-platform-v0.2.2"));
         assert!(error.contains("thrustc_lsp"));
         assert!(error.contains("thrustlang-vscode-*.vsix"));
+    }
+
+    #[test]
+    fn rejects_release_missing_arc_runtime() {
+        let asset_names: Vec<String> = complete_assets("0.2.1")
+            .into_iter()
+            .filter(|name| !name.contains("arc_runtime"))
+            .collect();
+        let assets: Vec<&str> = asset_names.iter().map(String::as_str).collect();
+        let releases: Vec<GithubRelease> = vec![release("0.2.1", &assets)];
+
+        let error: String = select_toolchain_release(releases, "test-platform", None).unwrap_err();
+
+        assert!(error.contains("thrustc-test-platform-v0.2.1"));
+        assert!(error.contains("arc_runtime"));
     }
 
     #[test]

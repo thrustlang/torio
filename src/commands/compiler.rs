@@ -14,20 +14,48 @@
 
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 */
 
-use crate::{toolchain, variant};
+use crate::{config, toolchain, variant};
 
 pub fn execute(
     arguments: Vec<std::ffi::OsString>,
     requested_variant: Option<variant::CompilerVariant>,
 ) -> Result<i32, String> {
-    let version: semver::Version = toolchain::active_version()?.ok_or_else(|| {
-        "No active toolchain was found. Run 'torio toolchain install'.".to_string()
-    })?;
+    let mut candidate: std::path::PathBuf = std::env::current_dir()
+        .map_err(|error| format!("Cannot determine the current directory: {error}."))?;
 
-    let compiler_variant: variant::CompilerVariant =
-        requested_variant.unwrap_or(toolchain::compiler_variant()?);
+    let mut manifest: Option<config::Manifest> = None;
+
+    loop {
+        let manifest_path: std::path::PathBuf = candidate.join("torio.yml");
+
+        if manifest_path.is_file() {
+            manifest = Some(config::load_from(&candidate)?);
+
+            break;
+        }
+
+        if !candidate.pop() {
+            break;
+        }
+    }
+
+    let version: semver::Version = match manifest.as_ref() {
+        Some(manifest) => manifest.toolchain.version.clone(),
+        None => toolchain::active_version()?.ok_or_else(|| {
+            "No active toolchain was found. Run 'torio toolchain install'.".to_string()
+        })?,
+    };
+
+    let manifest_variant: Option<variant::CompilerVariant> = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.toolchain.get_compiler_variant());
+
+    let compiler_variant: variant::CompilerVariant = requested_variant
+        .or(manifest_variant)
+        .unwrap_or(toolchain::compiler_variant()?);
 
     let compiler: std::path::PathBuf = toolchain::compiler_path(&version, compiler_variant)?;
 

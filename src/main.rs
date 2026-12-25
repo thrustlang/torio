@@ -18,6 +18,7 @@
 
 pub mod build_script;
 pub mod cli;
+pub mod compilation;
 pub mod commands;
 pub mod config;
 pub mod dependencies;

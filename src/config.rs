@@ -18,6 +18,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::compilation::CompilationMethod;
 use crate::dependencies;
 use crate::variant;
 
@@ -176,6 +177,8 @@ pub struct BuildConfiguration {
     environment: std::collections::BTreeMap<String, String>,
     #[serde(rename = "rerun-if-changed")]
     rerun_if_changed: Vec<std::path::PathBuf>,
+    #[serde(default, rename = "compilation-method")]
+    compilation_method: Option<CompilationMethod>,
 }
 
 impl Default for BuildConfiguration {
@@ -189,6 +192,7 @@ impl Default for BuildConfiguration {
             arguments: Vec::new(),
             environment: std::collections::BTreeMap::new(),
             rerun_if_changed: Vec::new(),
+            compilation_method: None,
         }
     }
 }
@@ -205,6 +209,7 @@ impl BuildConfiguration {
             arguments: Vec::new(),
             environment: std::collections::BTreeMap::new(),
             rerun_if_changed: Vec::new(),
+            compilation_method: None,
         }
     }
 }
@@ -249,6 +254,11 @@ impl BuildConfiguration {
     pub fn get_rerun_if_changed(&self) -> &[std::path::PathBuf] {
         &self.rerun_if_changed
     }
+
+    #[inline]
+    pub fn get_compilation_method(&self) -> Option<CompilationMethod> {
+        self.compilation_method
+    }
 }
 
 impl BuildConfiguration {
@@ -290,6 +300,11 @@ impl BuildConfiguration {
     #[inline]
     pub fn get_rerun_if_changed_mut(&mut self) -> &mut Vec<std::path::PathBuf> {
         &mut self.rerun_if_changed
+    }
+
+    #[inline]
+    pub fn get_compilation_method_mut(&mut self) -> &mut Option<CompilationMethod> {
+        &mut self.compilation_method
     }
 }
 
@@ -333,6 +348,11 @@ impl BuildConfiguration {
     pub fn set_rerun_if_changed(&mut self, value: Vec<std::path::PathBuf>) {
         self.rerun_if_changed = value;
     }
+
+    #[inline]
+    pub fn set_compilation_method(&mut self, value: Option<CompilationMethod>) {
+        self.compilation_method = value;
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -371,6 +391,17 @@ fn validate(root: &std::path::Path, manifest: &Manifest) -> Result<(), String> {
         return Err(format!(
             "Unsupported torio.yml schema '{}'. This Torio version supports schema 1.",
             manifest.schema
+        ));
+    }
+
+    if manifest.build.get_compilation_method().is_none() {
+        return Err(format!(
+            "The project manifest is out of date: 'build.compilation-method' is missing.\nAdd it with 'aot' or 'jit'. Default manifest:\n\n{}",
+            self::template(
+                &manifest.project.name,
+                &manifest.project.version,
+                manifest.project.project_type,
+            )
         ));
     }
 
@@ -704,9 +735,10 @@ linker:
   cc-args: [] # Example: ["-lm", "-lpthread", "-L/usr/local/lib"]
 
 build:
-  script: build.thrust # Build script executed with the JIT.
+  script: build.thrust
   enabled: true
-  auto-link: true
+  auto-link: true # Resolve libraries names to file paths automatically. Set false to pass -l<name> to the linker.
+  compilation-method: jit # aot | jit
   search-paths: [] # Example: ["/usr/local/lib", "vendor/lib"]
   libraries: [] # Example: ["m", "ssl"]
   arguments: [] # Example: ["--release"]
@@ -1068,6 +1100,8 @@ compiler:
   warnings: false
 linker:
   compiler: auto
+build:
+  compilation-method: jit
 profiles:
   dev:
     optimization: O0
@@ -1131,6 +1165,8 @@ compiler:
   warnings: false
 linker:
   compiler: auto
+build:
+  compilation-method: jit
 profiles:
   dev:
     optimization: O0

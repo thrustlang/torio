@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::cli::BuildScriptArguments;
+use crate::compilation;
 use crate::config;
 use crate::library_search;
 
@@ -160,6 +161,7 @@ pub fn execute(
     }
 
     let mut script_arguments: Vec<String> = build_configuration.get_arguments().to_vec();
+
     script_arguments.extend(arguments.get_build_script_arg().iter().cloned());
 
     let mut jit_libraries: Vec<PathBuf> = Vec::new();
@@ -210,45 +212,44 @@ pub fn execute(
         }
     }
 
-    let mut command: Command = Command::new(compiler);
+    let compilation_method: compilation::CompilationMethod = arguments
+        .get_compilation_method()
+        .or_else(|| build_configuration.get_compilation_method())
+        .unwrap_or_default();
 
-    command.arg("-jit");
-    command.arg(&script_path);
-    command.arg("-build-dir");
-    command.arg(&build_directory);
-
-    if !script_arguments.is_empty() {
-        command.arg("-jit-args");
-        command.arg(script_arguments.join(";"));
-    }
-
-    for library in jit_libraries.iter() {
-        command.arg("-jit-link");
-        command.arg(library);
-    }
-
-    command.env("TORIO_MANIFEST_DIR", project_root);
-    command.env("TORIO_PROJECT_NAME", &manifest.project.name);
-    command.env(
-        "TORIO_PROJECT_VERSION",
-        manifest.project.version.to_string(),
-    );
-    command.env(
-        "TORIO_PROJECT_TYPE",
-        match manifest.project.project_type {
-            config::ProjectType::Executable => "executable",
-            config::ProjectType::Library => "library",
-        },
-    );
-    command.env("TORIO_PROFILE", profile_name);
-    command.env("TORIO_OUT_DIR", &build_directory);
-    command.env(
-        "TORIO_TARGET",
-        std::env::consts::ARCH,
-    );
+    let mut environment: Vec<(String, String)> = vec![
+        (
+            String::from("TORIO_MANIFEST_DIR"),
+            project_root.to_string_lossy().to_string(),
+        ),
+        (
+            String::from("TORIO_PROJECT_NAME"),
+            manifest.project.name.clone(),
+        ),
+        (
+            String::from("TORIO_PROJECT_VERSION"),
+            manifest.project.version.to_string(),
+        ),
+        (
+            String::from("TORIO_PROJECT_TYPE"),
+            match manifest.project.project_type {
+                config::ProjectType::Executable => String::from("executable"),
+                config::ProjectType::Library => String::from("library"),
+            },
+        ),
+        (String::from("TORIO_PROFILE"), profile_name.to_string()),
+        (
+            String::from("TORIO_OUT_DIR"),
+            build_directory.to_string_lossy().to_string(),
+        ),
+        (
+            String::from("TORIO_TARGET"),
+            std::env::consts::ARCH.to_string(),
+        ),
+    ];
 
     for variable in build_configuration.get_environment().iter() {
-        command.env(variable.0, variable.1);
+        environment.push((variable.0.clone(), variable.1.clone()));
     }
 
     for variable in arguments.get_build_script_env().iter() {
@@ -258,22 +259,164 @@ pub fn execute(
             ));
         };
 
-        command.env(key, value);
+        environment.push((key.to_string(), value.to_string()));
     }
 
-    command.current_dir(project_root);
-    command.stdout(std::process::Stdio::piped());
-    command.stderr(std::process::Stdio::piped());
+    let output: std::process::Output = match compilation_method {
+        compilation::CompilationMethod::Jit => {
+            let mut command: Command = Command::new(compiler);
 
-    let output: std::process::Output = command
-        .output()
-        .map_err(|error| format!("Cannot execute '{}': {error}.", compiler.display()))?;
+            command.arg("-jit");
+            command.arg(&script_path);
+            command.arg("-build-dir");
+            command.arg(&build_directory);
+
+            if !script_arguments.is_empty() {
+                command.arg("-jit-args");
+                command.arg(script_arguments.join(";"));
+            }
+
+            for library in jit_libraries.iter() {
+                command.arg("-jit-link");
+                command.arg(library);
+            }
+
+            for (key, value) in environment.iter() {
+                command.env(key, value);
+            }
+
+            command.current_dir(project_root);
+
+            command.stdout(std::process::Stdio::piped());
+            command.stderr(std::process::Stdio::piped());
+
+            command
+                .output()
+                .map_err(|error| format!("Cannot execute '{}': {error}.", compiler.display()))?
+        }
+
+        compilation::CompilationMethod::Aot => {
+            let configured_profile: &config::ProfileConfiguration = match profile {
+                config::BuildProfile::Dev => &manifest.profiles.dev,
+                config::BuildProfile::Release => &manifest.profiles.release,
+            };
+
+            let sources: Vec<PathBuf> =
+                self::collect_build_script_and_thrust_source_dependencies(&script_path)?;
+
+            let binary: PathBuf =
+                build_directory.join(format!("build.thrust{}", std::env::consts::EXE_SUFFIX));
+
+            let mut cc_args: Vec<String> = Vec::new();
+
+            cc_args.extend(manifest.linker.cc_args.iter().cloned());
+            cc_args.extend(configured_profile.cc_args.iter().cloned());
+            cc_args.push("-o".into());
+            cc_args.push(binary.to_string_lossy().to_string());
+
+            let mut serialized_cc_args: String = String::new();
+
+            for argument in cc_args.iter() {
+                if !serialized_cc_args.is_empty() {
+                    serialized_cc_args.push(';');
+                }
+
+                serialized_cc_args.push('"');
+
+                for character in argument.chars() {
+                    if character == '"' || character == '\\' {
+                        serialized_cc_args.push('\\');
+                    }
+
+                    serialized_cc_args.push(character);
+                }
+
+                serialized_cc_args.push('"');
+            }
+
+            let mut compile_command: Command = Command::new(compiler);
+
+            compile_command.arg("-build-dir");
+            compile_command.arg(&build_directory);
+            compile_command.arg("-opt");
+            compile_command.arg(&configured_profile.optimization);
+
+            if configured_profile.debug {
+                compile_command.arg("-dbg");
+            }
+
+            if !manifest.compiler.warnings {
+                compile_command.arg("--disable-all-warnings");
+            }
+
+            compile_command.args(config::compiler_arguments(&manifest.compiler));
+            compile_command.args(configured_profile.compiler_args.iter().cloned());
+
+            match manifest.linker.compiler.as_str() {
+                "clang" => {
+                    compile_command.arg("-link-with-clang");
+                    compile_command.arg(&manifest.linker.path);
+                }
+                "gcc" => {
+                    compile_command.arg("-link-with-gcc");
+                    compile_command.arg(&manifest.linker.path);
+                }
+                _ => {}
+            }
+
+            for source in sources.iter() {
+                compile_command.arg(source);
+            }
+
+            compile_command.arg("-cc-args");
+            compile_command.arg(&serialized_cc_args);
+
+            for (key, value) in environment.iter() {
+                compile_command.env(key, value);
+            }
+
+            compile_command.current_dir(project_root);
+            compile_command.stdout(std::process::Stdio::piped());
+            compile_command.stderr(std::process::Stdio::piped());
+
+            let compile_output: std::process::Output = compile_command
+                .output()
+                .map_err(|error| format!("Cannot execute '{}': {error}.", compiler.display()))?;
+
+            if !compile_output.status.success() {
+                return Err(format!(
+                    "The build script '{}' failed to compile with status {}.\n{}",
+                    script_path.display(),
+                    compile_output.status,
+                    String::from_utf8_lossy(&compile_output.stderr).trim_end()
+                ));
+            }
+
+            let mut run_command: Command = Command::new(&binary);
+
+            run_command.args(script_arguments.iter());
+
+            for (key, value) in environment.iter() {
+                run_command.env(key, value);
+            }
+
+            run_command.current_dir(project_root);
+            run_command.stdout(std::process::Stdio::piped());
+            run_command.stderr(std::process::Stdio::piped());
+
+            run_command
+                .output()
+                .map_err(|error| format!("Cannot execute '{}': {error}.", binary.display()))?
+        }
+    };
 
     let stdout: String = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr: String = String::from_utf8_lossy(&output.stderr).to_string();
 
     if !output.status.success() {
-        if stderr.contains("E0121") || stderr.contains("Entrypoint can't be found.") {
+        if compilation_method == compilation::CompilationMethod::Jit
+            && (stderr.contains("E0121") || stderr.contains("Entrypoint can't be found."))
+        {
             return Ok(BuildScriptOutput::new(Vec::new(), Vec::new(), Vec::new()));
         }
 
@@ -385,9 +528,7 @@ pub fn execute(
         let found: Option<PathBuf> = library_search::platform::find_library(name, &search_paths);
 
         let Some(path) = found else {
-            return Err(format!(
-                "The build library '{name}' could not be found."
-            ));
+            return Err(format!("The build library '{name}' could not be found."));
         };
 
         if seen_linker_arguments.insert(path.to_string_lossy().to_string()) {
@@ -397,8 +538,7 @@ pub fn execute(
         libraries.push(path);
     }
 
-    let auto_link: bool =
-        build_configuration.is_auto_link() && !arguments.is_no_auto_link();
+    let auto_link: bool = build_configuration.is_auto_link() && !arguments.is_no_auto_link();
 
     for name in library_names.iter() {
         if auto_link {
@@ -406,9 +546,7 @@ pub fn execute(
                 library_search::platform::find_library(name, &search_paths);
 
             let Some(path) = found else {
-                return Err(format!(
-                    "The build library '{name}' could not be found."
-                ));
+                return Err(format!("The build library '{name}' could not be found."));
             };
 
             if seen_linker_arguments.insert(path.to_string_lossy().to_string()) {
@@ -446,4 +584,146 @@ pub fn execute(
         libraries,
         search_paths,
     ))
+}
+
+fn get_build_script_imports(content: &str) -> Vec<String> {
+    let mut imports: Vec<String> = Vec::new();
+
+    for line in content.lines() {
+        let trimmed: &str = line.trim();
+
+        if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
+            continue;
+        }
+
+        let bytes: &[u8] = trimmed.as_bytes();
+        let mut search: usize = 0;
+
+        while let Some(offset) = trimmed[search..].find("import") {
+            let index: usize = search + offset;
+            let after: usize = index + "import".len();
+
+            let before_is_identifier: bool =
+                index > 0 && (bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
+
+            let after_is_identifier: bool = after < bytes.len()
+                && (bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+
+            search = after;
+
+            if before_is_identifier || after_is_identifier {
+                continue;
+            }
+
+            let rest: &str = trimmed[after..].trim_start();
+
+            if rest.starts_with("std::") {
+                continue;
+            }
+
+            let Some(quoted) = rest.strip_prefix('"') else {
+                continue;
+            };
+
+            let Some(end) = quoted.find('"') else {
+                continue;
+            };
+
+            let path: &str = &quoted[..end];
+
+            if !path.is_empty() {
+                imports.push(path.to_string());
+            }
+        }
+    }
+
+    imports
+}
+
+fn collect_build_script_and_thrust_source_dependencies(
+    script_path: &std::path::Path,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    let root: std::path::PathBuf = script_path
+        .canonicalize()
+        .map_err(|error| format!("Cannot resolve '{}': {error}.", script_path.display()))?;
+
+    let mut sources: Vec<std::path::PathBuf> = Vec::new();
+    let mut visited: HashSet<std::path::PathBuf> = HashSet::new();
+    let mut pending: Vec<std::path::PathBuf> = vec![script_path.to_path_buf()];
+
+    while let Some(path) = pending.pop() {
+        let canonical: std::path::PathBuf = path
+            .canonicalize()
+            .map_err(|error| format!("Cannot resolve '{}': {error}.", path.display()))?;
+
+        if !visited.insert(canonical.clone()) {
+            continue;
+        }
+
+        let content: String = std::fs::read_to_string(&path)
+            .map_err(|error| format!("Cannot read '{}': {error}.", path.display()))?;
+
+        let is_root: bool = canonical == root;
+        let extension: Option<&str> = path.extension().and_then(std::ffi::OsStr::to_str);
+        let supported: bool = matches!(extension, Some("thrust" | "tht" | "🐦"));
+
+        let has_main: bool = {
+            let bytes: &[u8] = content.as_bytes();
+
+            let mut search: usize = 0;
+            let mut found: bool = false;
+
+            while let Some(offset) = content[search..].find("fn main") {
+                let index: usize = search + offset;
+                let after: usize = index + "fn main".len();
+
+                let before_is_identifier: bool = index > 0
+                    && (bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
+                let after_is_identifier: bool = after < bytes.len()
+                    && (bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+
+                if !before_is_identifier && !after_is_identifier {
+                    found = true;
+
+                    break;
+                }
+
+                search = after;
+            }
+
+            found
+        };
+
+        if supported && (is_root || !has_main) {
+            sources.push(path.clone());
+        }
+
+        let parent: &std::path::Path = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+
+        for imported in self::get_build_script_imports(&content) {
+            let imported_path: std::path::PathBuf = std::path::PathBuf::from(&imported);
+
+            let dependency: std::path::PathBuf = if imported_path.is_absolute() {
+                imported_path
+            } else {
+                parent.join(imported_path)
+            };
+
+            if dependency.is_file() {
+                pending.push(dependency);
+            }
+        }
+    }
+
+    let head: Option<std::path::PathBuf> = sources.first().cloned();
+
+    if let Some(head) = head {
+        let mut tail: Vec<std::path::PathBuf> = sources.into_iter().skip(1).collect();
+
+        tail.sort();
+
+        sources = std::iter::once(head).chain(tail).collect();
+    }
+
+    Ok(sources)
 }

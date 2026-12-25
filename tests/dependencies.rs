@@ -232,7 +232,7 @@ impl Environment {
         };
 
         format!(
-            "schema: 1\nproject:\n  name: {project_name}\n  version: {version}\n  type: library\ntoolchain:\n  version: 0.2.4\nsources:\n  directory: lib\n{lib_line}\ncompiler:\n  warnings: false\nlinker:\n  compiler: auto\nprofiles:\n  dev:\n    optimization: O0\n    debug: true\n  release:\n    optimization: O3\n    debug: false\n"
+            "schema: 1\nproject:\n  name: {project_name}\n  version: {version}\n  type: library\ntoolchain:\n  version: 0.2.4\nsources:\n  directory: lib\n{lib_line}\ncompiler:\n  warnings: false\nlinker:\n  compiler: auto\nbuild:\n  compilation-method: jit\nprofiles:\n  dev:\n    optimization: O0\n    debug: true\n  release:\n    optimization: O3\n    debug: false\n"
         )
     }
 

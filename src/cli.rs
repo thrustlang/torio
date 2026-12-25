@@ -19,7 +19,7 @@
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{build, compiler, dependency, project, run, test};
-use crate::{config, toolchain, variant};
+use crate::{compilation, config, toolchain, variant};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -195,17 +195,28 @@ pub struct BuildScriptArguments {
         action = clap::ArgAction::Append
     )]
     build_script_env: Vec<String>,
+
+    /// Compile and run the build script with AOT or JIT.
+    #[arg(long = "compilation-method", value_name = "METHOD")]
+    compilation_method: Option<compilation::CompilationMethod>,
+}
+
+impl BuildScriptArguments {
+    #[inline]
+    pub fn is_no_build_script(&self) -> bool {
+        self.no_build_script
+    }
+
+    #[inline]
+    pub fn is_no_auto_link(&self) -> bool {
+        self.no_auto_link
+    }
 }
 
 impl BuildScriptArguments {
     #[inline]
     pub fn get_script(&self) -> &Option<std::path::PathBuf> {
         &self.script
-    }
-
-    #[inline]
-    pub fn is_no_build_script(&self) -> bool {
-        self.no_build_script
     }
 
     #[inline]
@@ -224,11 +235,6 @@ impl BuildScriptArguments {
     }
 
     #[inline]
-    pub fn is_no_auto_link(&self) -> bool {
-        self.no_auto_link
-    }
-
-    #[inline]
     pub fn get_build_script_arg(&self) -> &[String] {
         &self.build_script_arg
     }
@@ -236,6 +242,11 @@ impl BuildScriptArguments {
     #[inline]
     pub fn get_build_script_env(&self) -> &[String] {
         &self.build_script_env
+    }
+
+    #[inline]
+    pub fn get_compilation_method(&self) -> Option<compilation::CompilationMethod> {
+        self.compilation_method
     }
 }
 
@@ -279,6 +290,11 @@ impl BuildScriptArguments {
     pub fn get_build_script_env_mut(&mut self) -> &mut Vec<String> {
         &mut self.build_script_env
     }
+
+    #[inline]
+    pub fn get_compilation_method_mut(&mut self) -> &mut Option<compilation::CompilationMethod> {
+        &mut self.compilation_method
+    }
 }
 
 impl BuildScriptArguments {
@@ -320,6 +336,11 @@ impl BuildScriptArguments {
     #[inline]
     pub fn set_build_script_env(&mut self, value: Vec<String>) {
         self.build_script_env = value;
+    }
+
+    #[inline]
+    pub fn set_compilation_method(&mut self, value: Option<compilation::CompilationMethod>) {
+        self.compilation_method = value;
     }
 }
 
@@ -477,7 +498,7 @@ struct ToolchainArguments {
 
 #[derive(Debug, Subcommand)]
 enum ToolchainCommand {
-    /// Install and activate a complete compiler, LSP and VS Code toolchain.
+    /// Install and activate a complete compiler, ARC runtime, LSP and VS Code toolchain.
     #[command(after_help = "Examples:\n  torio toolchain install\n  torio toolchain install 0.2.2")]
     Install {
         /// Exact version to install. The latest stable version is used when omitted.
