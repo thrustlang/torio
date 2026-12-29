@@ -22,6 +22,7 @@ use std::io::{BufRead, IsTerminal};
 
 use crate::build_script;
 use crate::cli::BuildScriptArguments;
+use crate::dependencies;
 use crate::{config, toolchain, variant};
 
 #[derive(Debug)]
@@ -112,12 +113,17 @@ pub fn compile(
     let compiler_variant: variant::CompilerVariant = command_line_compiler_variant
         .or(manifest.toolchain.get_compiler_variant())
         .unwrap_or(toolchain::compiler_variant()?);
+
     let compiler: std::path::PathBuf =
         toolchain::compiler_path(&manifest.toolchain.version, compiler_variant)?;
 
-    let build_script_output: build_script::BuildScriptOutput = build_script::execute(
+    let installed_dependencies: Vec<dependencies::InstalledDependency> =
+        dependencies::resolve_installed(&project_root, &manifest.dependencies)?;
+
+    let build_script_output: build_script::BuildScriptOutput = build_script::execute_all(
         &project_root,
         &manifest,
+        &installed_dependencies,
         profile,
         &compiler,
         &build_script_arguments,
@@ -127,6 +133,14 @@ pub fn compile(
     let thirdparty_root: std::path::PathBuf = project_root.join("thirdparty");
 
     let mut pending_directories: Vec<std::path::PathBuf> = vec![sources_root.clone()];
+
+    for dependency in installed_dependencies.iter() {
+        let dependency_sources: std::path::PathBuf = dependency
+            .get_root()
+            .join(&dependency.get_manifest().sources.directory);
+
+        pending_directories.push(dependency_sources);
+    }
 
     if thirdparty_root.is_dir() {
         let thirdparty_metadata: std::fs::Metadata = std::fs::symlink_metadata(&thirdparty_root)
@@ -176,10 +190,13 @@ pub fn compile(
             }
 
             if file_type.is_dir() {
+                let is_dependency_root: bool = installed_dependencies
+                    .iter()
+                    .any(|dependency| path.as_path() == dependency.get_root().as_path());
                 let hidden: bool = entry.file_name().to_string_lossy().starts_with('.');
                 let inside_thirdparty: bool = path.starts_with(&thirdparty_root);
 
-                if !(hidden && inside_thirdparty) {
+                if !is_dependency_root && !(hidden && inside_thirdparty) {
                     pending_directories.push(path);
                 }
             } else if file_type.is_file() {

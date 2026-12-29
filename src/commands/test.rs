@@ -23,6 +23,7 @@ use std::io::Write;
 
 use crate::build_script;
 use crate::cli::BuildScriptArguments;
+use crate::dependencies;
 use crate::{config, toolchain, variant};
 
 const TESTS_DIRECTORY: &str = "tests";
@@ -42,9 +43,13 @@ pub fn execute(
     let compiler: std::path::PathBuf =
         toolchain::compiler_path(&manifest.toolchain.version, compiler_variant)?;
 
-    let build_script_output: build_script::BuildScriptOutput = build_script::execute(
+    let installed_dependencies: Vec<dependencies::InstalledDependency> =
+        dependencies::resolve_installed(&project_root, &manifest.dependencies)?;
+
+    let build_script_output: build_script::BuildScriptOutput = build_script::execute_all(
         &project_root,
         &manifest,
+        &installed_dependencies,
         profile,
         &compiler,
         &build_script_arguments,
@@ -74,7 +79,7 @@ pub fn execute(
         ));
     }
 
-    let tests: Vec<std::path::PathBuf> = self::discover_test_sources(&tests_root, true)?;
+    let tests: Vec<std::path::PathBuf> = self::discover_test_sources(&tests_root, true, &[])?;
     let mut failures: Vec<(std::path::PathBuf, String)> = Vec::new();
 
     println!(
@@ -224,7 +229,7 @@ pub(crate) fn collect_compilable_sources(
         ));
     }
 
-    for source in self::discover_test_sources(&project_sources_root, false)? {
+    for source in self::discover_test_sources(&project_sources_root, false, &[])? {
         if self::has_main_function(&source)? {
             continue;
         }
@@ -234,8 +239,26 @@ pub(crate) fn collect_compilable_sources(
 
     let thirdparty_root: std::path::PathBuf = project_root.join(THIRDPARTY_DIRECTORY);
 
+    let installed_dependencies: Vec<dependencies::InstalledDependency> =
+        dependencies::resolve_installed(project_root, &manifest.dependencies)?;
+
+    for dependency in installed_dependencies.iter() {
+        let dependency_sources: std::path::PathBuf = dependency
+            .get_root()
+            .join(&dependency.get_manifest().sources.directory);
+
+        for source in self::discover_test_sources(&dependency_sources, true, &[])? {
+            self::push_unique(&mut sources, &mut seen, source)?;
+        }
+    }
+
     if thirdparty_root.is_dir() {
-        for source in self::discover_test_sources(&thirdparty_root, true)? {
+        let excluded_roots: Vec<std::path::PathBuf> = installed_dependencies
+            .iter()
+            .map(|dependency| dependency.get_root().clone())
+            .collect();
+
+        for source in self::discover_test_sources(&thirdparty_root, true, &excluded_roots)? {
             self::push_unique(&mut sources, &mut seen, source)?;
         }
     }
@@ -385,6 +408,7 @@ fn compile_test(
 fn discover_test_sources(
     directory: &std::path::Path,
     skip_hidden: bool,
+    excluded_roots: &[std::path::PathBuf],
 ) -> Result<Vec<std::path::PathBuf>, String> {
     let mut pending: Vec<std::path::PathBuf> = vec![directory.to_path_buf()];
     let mut sources: Vec<std::path::PathBuf> = Vec::new();
@@ -414,9 +438,12 @@ fn discover_test_sources(
             }
 
             if file_type.is_dir() {
+                let is_excluded: bool = excluded_roots
+                    .iter()
+                    .any(|root| path.as_path() == root.as_path());
                 let hidden: bool = entry.file_name().to_string_lossy().starts_with('.');
 
-                if !(skip_hidden && hidden) {
+                if !is_excluded && !(skip_hidden && hidden) {
                     pending.push(path);
                 }
             } else if file_type.is_file() && self::is_supported_thrust_file_source(&path) {
@@ -428,20 +455,6 @@ fn discover_test_sources(
     sources.sort();
 
     Ok(sources)
-}
-
-#[inline]
-fn is_supported_thrust_file_source(path: &std::path::Path) -> bool {
-    let extension: Option<&str> = path.extension().and_then(std::ffi::OsStr::to_str);
-
-    matches!(extension, Some("thrust" | "tht" | "🐦"))
-}
-
-fn has_main_function(path: &std::path::Path) -> Result<bool, String> {
-    let content: String = std::fs::read_to_string(path)
-        .map_err(|error| format!("Cannot read '{}': {error}.", path.display()))?;
-
-    Ok(content.contains("fn main"))
 }
 
 fn get_test_id(project_root: &std::path::Path, test_path: &std::path::Path) -> String {
@@ -467,6 +480,21 @@ fn get_test_id(project_root: &std::path::Path, test_path: &std::path::Path) -> S
     }
 
     identifier
+}
+
+#[inline]
+fn is_supported_thrust_file_source(path: &std::path::Path) -> bool {
+    let extension: Option<&str> = path.extension().and_then(std::ffi::OsStr::to_str);
+
+    matches!(extension, Some("thrust" | "tht" | "🐦"))
+}
+
+#[inline]
+fn has_main_function(path: &std::path::Path) -> Result<bool, String> {
+    let content: String = std::fs::read_to_string(path)
+        .map_err(|error| format!("Cannot read '{}': {error}.", path.display()))?;
+
+    Ok(content.contains("fn main"))
 }
 
 #[cfg(test)]

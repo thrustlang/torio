@@ -202,6 +202,22 @@ pub struct BuildScriptArguments {
 }
 
 impl BuildScriptArguments {
+    pub fn for_dependency(&self) -> Self {
+        Self {
+            script: None,
+            no_build_script: self.no_build_script,
+            link_search: Vec::new(),
+            link_lib: Vec::new(),
+            link_lib_path: Vec::new(),
+            no_auto_link: false,
+            build_script_arg: Vec::new(),
+            build_script_env: Vec::new(),
+            compilation_method: self.compilation_method,
+        }
+    }
+}
+
+impl BuildScriptArguments {
     #[inline]
     pub fn is_no_build_script(&self) -> bool {
         self.no_build_script

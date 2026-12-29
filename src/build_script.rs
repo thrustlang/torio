@@ -25,6 +25,7 @@ use std::process::Command;
 use crate::cli::BuildScriptArguments;
 use crate::compilation;
 use crate::config;
+use crate::dependencies;
 use crate::library_search;
 
 #[derive(Debug)]
@@ -100,12 +101,110 @@ impl BuildScriptOutput {
     }
 }
 
-pub fn execute(
+impl BuildScriptOutput {
+    pub fn combine_output(&mut self, output: BuildScriptOutput) {
+        for argument in output.linker_arguments {
+            if !self.linker_arguments.contains(&argument) {
+                self.linker_arguments.push(argument);
+            }
+        }
+
+        for library in output.libraries {
+            if !self.libraries.contains(&library) {
+                self.libraries.push(library);
+            }
+        }
+
+        for path in output.search_paths {
+            if !self.search_paths.contains(&path) {
+                self.search_paths.push(path);
+            }
+        }
+    }
+}
+
+pub fn execute_all(
+    project_root: &Path,
+    manifest: &config::Manifest,
+    installed: &[dependencies::InstalledDependency],
+    profile: config::BuildProfile,
+    compiler: &Path,
+    arguments: &BuildScriptArguments,
+) -> Result<BuildScriptOutput, String> {
+    if arguments.is_no_build_script() {
+        return Ok(BuildScriptOutput::new(Vec::new(), Vec::new(), Vec::new()));
+    }
+
+    let mut combined: BuildScriptOutput =
+        BuildScriptOutput::new(Vec::new(), Vec::new(), Vec::new());
+
+    let dependency_arguments: BuildScriptArguments = arguments.for_dependency();
+
+    installed
+        .iter()
+        .try_for_each(|dependency| -> Result<(), String> {
+            let output_directory: PathBuf = project_root
+                .join("dist")
+                .join(match profile {
+                    config::BuildProfile::Dev => "dev",
+                    config::BuildProfile::Release => "release",
+                })
+                .join("deps")
+                .join(dependency.get_directory())
+                .join("build-script");
+
+            let output: BuildScriptOutput = self::execute_only_build_script(
+                dependency.get_root(),
+                dependency.get_manifest(),
+                profile,
+                compiler,
+                &dependency_arguments,
+                output_directory,
+            )
+            .map_err(|error| {
+                format!(
+                    "The build script for dependency '{}' failed: {error}",
+                    dependency.get_directory()
+                )
+            })?;
+
+            combined.combine_output(output);
+
+            Ok(())
+        })?;
+
+    let root_build_directory: PathBuf = project_root
+        .join("dist")
+        .join(match profile {
+            config::BuildProfile::Dev => "dev",
+            config::BuildProfile::Release => "release",
+        })
+        .join("build-script");
+
+    let root_output: BuildScriptOutput = self::execute_only_build_script(
+        project_root,
+        manifest,
+        profile,
+        compiler,
+        arguments,
+        root_build_directory,
+    )?;
+
+    let mut output: BuildScriptOutput = BuildScriptOutput::new(Vec::new(), Vec::new(), Vec::new());
+
+    output.combine_output(root_output);
+    output.combine_output(combined);
+
+    Ok(output)
+}
+
+fn execute_only_build_script(
     project_root: &Path,
     manifest: &config::Manifest,
     profile: config::BuildProfile,
     compiler: &Path,
     arguments: &BuildScriptArguments,
+    build_directory: PathBuf,
 ) -> Result<BuildScriptOutput, String> {
     let build_configuration: &config::BuildConfiguration = manifest.get_build();
 
@@ -136,11 +235,6 @@ pub fn execute(
         config::BuildProfile::Dev => "dev",
         config::BuildProfile::Release => "release",
     };
-
-    let build_directory: PathBuf = project_root
-        .join("dist")
-        .join(profile_name)
-        .join("build-script");
 
     std::fs::create_dir_all(&build_directory)
         .map_err(|error| format!("Cannot create '{}': {error}.", build_directory.display()))?;

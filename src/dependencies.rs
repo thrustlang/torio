@@ -68,6 +68,45 @@ pub struct DependencySync {
     delete: Vec<std::path::PathBuf>,
 }
 
+#[derive(Debug)]
+pub struct InstalledDependency {
+    directory: String,
+    root: std::path::PathBuf,
+    manifest: config::Manifest,
+}
+
+impl InstalledDependency {
+    #[inline]
+    pub fn new(
+        directory: String,
+        root: std::path::PathBuf,
+        manifest: config::Manifest,
+    ) -> Self {
+        Self {
+            directory,
+            root,
+            manifest,
+        }
+    }
+}
+
+impl InstalledDependency {
+    #[inline]
+    pub fn get_directory(&self) -> &str {
+        &self.directory
+    }
+
+    #[inline]
+    pub fn get_root(&self) -> &std::path::PathBuf {
+        &self.root
+    }
+
+    #[inline]
+    pub fn get_manifest(&self) -> &config::Manifest {
+        &self.manifest
+    }
+}
+
 impl RemoteSource {
     pub fn parse(url: &str) -> Result<Self, String> {
         let trimmed: &str = url.trim();
@@ -567,6 +606,71 @@ impl DependencySync {
 
         Ok(())
     }
+}
+
+pub fn resolve_installed(
+    project_root: &std::path::Path,
+    dependencies: &[config::DependencyConfiguration],
+) -> Result<Vec<InstalledDependency>, String> {
+    let thirdparty: std::path::PathBuf = project_root.join("thirdparty");
+
+    dependencies
+        .iter()
+        .map(|dependency| {
+            let root: std::path::PathBuf = thirdparty.join(&dependency.directory);
+            let metadata: std::fs::Metadata =
+                std::fs::symlink_metadata(&root).map_err(|error| {
+                    format!(
+                        "Dependency '{}' is not installed at '{}': {error}.",
+                        dependency.name,
+                        root.display()
+                    )
+                })?;
+
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(format!(
+                    "Dependency '{}' at '{}' must be a real directory inside thirdparty.",
+                    dependency.name,
+                    root.display()
+                ));
+            }
+
+            let manifest: config::Manifest =
+                config::load_from(&root).map_err(|error| {
+                    format!(
+                        "Invalid manifest for dependency '{}': {error}",
+                        dependency.name
+                    )
+                })?;
+
+            if manifest.project.project_type != config::ProjectType::Library {
+                return Err(format!(
+                    "Dependency '{}' must declare type 'library'.",
+                    dependency.name
+                ));
+            }
+
+            if manifest.project.name != dependency.name {
+                return Err(format!(
+                    "Dependency '{}' declares '{}' in its torio.yml.",
+                    dependency.name, manifest.project.name
+                ));
+            }
+
+            if manifest.project.version != dependency.version {
+                return Err(format!(
+                    "Dependency '{}' is recorded as v{}, but its torio.yml declares v{}.",
+                    dependency.name, dependency.version, manifest.project.version
+                ));
+            }
+
+            Ok(InstalledDependency::new(
+                dependency.directory.clone(),
+                root,
+                manifest,
+            ))
+        })
+        .collect()
 }
 
 pub fn validate_dependencies(
