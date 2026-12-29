@@ -21,6 +21,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -159,6 +160,89 @@ impl Environment {
         self.torio_ok(&self.root, &["new", name, "--lib"]);
 
         directory
+    }
+}
+
+impl Environment {
+    fn install_fake_compiler(&self) {
+        let compiler: PathBuf = self
+            .home
+            .join(".thrustlang")
+            .join("compiler")
+            .join("v0.2.4")
+            .join("thrustc");
+        let log: PathBuf = self.root.join("compiler.log");
+
+        std::fs::create_dir_all(compiler.parent().unwrap()).unwrap();
+
+        let script: String = r#"#!/bin/sh
+log='@LOG@'
+{
+  printf 'INVOCATION\n'
+  printf 'CWD=%s\n' "$PWD"
+  for arg in "$@"; do
+    printf 'ARG=%s\n' "$arg"
+  done
+} >> "$log"
+
+mode='compile'
+script=''
+previous=''
+for arg in "$@"; do
+  if [ "$arg" = '-jit' ]; then
+    mode='jit'
+  fi
+  if [ "$previous" = '-jit' ]; then
+    script="$arg"
+  fi
+  previous="$arg"
+done
+if [ "$mode" = 'jit' ]; then
+  if [ -f "$script" ]; then
+    while IFS= read -r line; do
+      case "$line" in
+        '// torio-test:cc-arg='*)
+          printf 'torio:cc-arg=%s\n' "${line#// torio-test:cc-arg=}"
+          ;;
+      esac
+    done < "$script"
+  fi
+  exit 0
+fi
+
+cc_args=''
+previous=''
+for arg in "$@"; do
+  if [ "$previous" = '-cc-args' ]; then
+    cc_args="$arg"
+  fi
+  previous="$arg"
+done
+artifact=''
+previous=''
+old_ifs="$IFS"
+IFS=';'
+set -- $cc_args
+IFS="$old_ifs"
+for arg in "$@"; do
+  clean="${arg#\"}"
+  clean="${clean%\"}"
+  if [ "$previous" = '-o' ]; then
+    artifact="$clean"
+  fi
+  previous="$clean"
+done
+if [ -n "$artifact" ]; then
+  mkdir -p "$(dirname "$artifact")"
+  printf '#!/bin/sh\nexit 0\n' > "$artifact"
+  chmod +x "$artifact"
+fi
+exit 0
+"#
+        .replace("@LOG@", &log.to_string_lossy());
+
+        std::fs::write(&compiler, script).unwrap();
+        std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
 
@@ -473,4 +557,45 @@ fn manages_third_party_libraries_with_a_git_daemon() {
             .manifest(&application)
             .contains("dependencies: []")
     );
+}
+
+#[test]
+fn builds_remote_dependency_with_build_script() {
+    let Some(environment) = Environment::new() else {
+        return;
+    };
+
+    environment.install_fake_compiler();
+
+    environment.write_repository(
+        "withscript",
+        &environment.library_manifest("withscript", "1.0.0", Some("withscript.thrust")),
+        "withscript.thrust",
+        "fn value() s32 @public { return 1; }\n",
+    );
+
+    let repository: PathBuf = environment.repositories.join("withscript");
+
+    std::fs::write(
+        repository.join("build.thrust"),
+        "// torio-test:cc-arg=/dep/remote.a\n",
+    )
+    .unwrap();
+    environment.commit_repository("withscript");
+    environment.publish_repository("withscript");
+
+    let application: PathBuf = environment.create_application("app-with-build");
+
+    environment.torio_ok(&application, &["add", &environment.url("withscript")]);
+    environment.torio_ok(&application, &["build"]);
+
+    assert!(application.join("dist/dev/app-with-build").is_file());
+    assert!(!application
+        .join("thirdparty/withscript/dist")
+        .exists());
+
+    let log: String = std::fs::read_to_string(environment.root.join("compiler.log")).unwrap();
+
+    assert!(log.contains("thirdparty/withscript/build.thrust"));
+    assert!(log.contains("/dep/remote.a"));
 }
